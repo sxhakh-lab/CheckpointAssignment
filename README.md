@@ -20,13 +20,55 @@ Developers and product managers use the web UI; applications ask the evaluation 
 | Publishable keys and rate limiting for browser applications | Planned |
 | Audit log | Planned |
 
-## Run
+## How to run
 
-Requires Docker.
+### Before you start
 
-```
-docker compose up --build
-```
+- Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine with Compose) and start
+  it. Nothing else is needed: Python, Node and the databases all run in containers.
+- Ports 8080 (service), 8180 (Keycloak) and 8001 (DynamoDB) must be free.
+
+### Start
+
+1. Get the code:
+
+   ```
+   git clone https://github.com/sxhakh-lab/CheckpointAssignment.git
+   cd CheckpointAssignment
+   ```
+
+2. Build and start everything. The first time takes several minutes, because it downloads the images:
+
+   ```
+   docker compose up --build -d
+   ```
+
+3. Check that `app`, `dynamodb` and `keycloak` are all running:
+
+   ```
+   docker compose ps
+   ```
+
+4. Open http://localhost:8080 and sign in, for example as `developer` with the password `developer`.
+
+### Stop
+
+| Command | Effect |
+|---|---|
+| `docker compose down` | Stops everything. Flags and API keys are kept. |
+| `docker compose down -v` | Stops everything and deletes the data. The next start creates the sample flags again. |
+
+Either one also resets Keycloak to the test users below.
+
+### If something goes wrong
+
+| Problem | What to do |
+|---|---|
+| "The sign-in service is not ready yet" | Keycloak is still starting. Wait a minute or two; the page retries. |
+| "Sign-in failed" | Use `localhost`, not `127.0.0.1`, in the address. |
+| "port is already allocated" | Stop the other program using the port. For 8001 only, you can set `DYNAMODB_HOST_PORT` to another port. |
+| `curl` returns 401 | The evaluation API needs an [API key](#authentication). |
+| Anything else | Look at the logs: `docker compose logs app` or `docker compose logs keycloak` |
 
 ### Sign in
 
@@ -40,14 +82,14 @@ Open http://localhost:8080 (not `127.0.0.1`, which breaks sign-in) and use one o
 
 See [Roles](#roles) for the exact rules. These accounts exist only in the local test setup.
 
-Sign-in uses Keycloak, which can take a minute or more to start. Until then, the sign-in page keeps retrying.
-
-### Data
+### Try it
 
 Three sample flags are created on the first start.
-Data survives `docker compose down`; `docker compose down -v` resets it.
 
-DynamoDB Local is published on `127.0.0.1:8001`. Set `DYNAMODB_HOST_PORT` to use another port.
+1. As `developer`, create a flag and turn it on in dev. In prod, the On options are greyed out.
+2. In a private window, sign in as `manager` and turn the same flag on in prod.
+3. In another browser, sign in as `product`. You can see the flag, but not change it.
+4. Ask the evaluation API about a flag, as an application would. See [Authentication](#authentication) for the key.
 
 ## Roles
 
