@@ -1,0 +1,209 @@
+"""Input validation. Functions return cleaned values or raise an ApiError."""
+import base64
+import binascii
+import re
+
+from .errors import TenantLimitExceeded, ValidationError
+
+ENVIRONMENTS = ("dev", "staging", "prod")
+STATUSES = ("OFF", "ON", "TARGETED")
+MAX_TENANTS = 1000
+MAX_KEY_LENGTH = 64
+MAX_TENANTS_PER_ADD = 100
+MAX_BULK_FLAGS = 100
+MAX_SEARCH_LENGTH = 64
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 100
+RESERVED_KEYS = {"new"}  # /flags/new is the create page in the UI
+MAX_VERSION = 10**15  # keeps the number within what DynamoDB can store
+
+_KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+_TENANT = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+
+
+def is_flag_key(value) -> bool:
+    return isinstance(value, str) and len(value) <= MAX_KEY_LENGTH and _KEY.fullmatch(value) is not None
+
+
+def clean_tenant_id(value) -> str | None:
+    """The trimmed tenant ID, or None if it is invalid."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if _TENANT.fullmatch(value) else None
+
+
+def clean_tenants(value, field: str = "tenants") -> list[str]:
+    if not isinstance(value, list):
+        raise ValidationError({field: "Must be a list of tenant IDs."})
+    cleaned = set()
+    for item in value:
+        tenant = clean_tenant_id(item)
+        if tenant is None:
+            raise ValidationError({
+                field: f"Invalid tenant ID {str(item)[:80]!r}. "
+                "Use 1 to 64 letters, digits, or the characters . _ : -"
+            })
+        cleaned.add(tenant)
+    check_tenant_count(len(cleaned))
+    return sorted(cleaned)
+
+
+def check_tenant_count(count: int) -> None:
+    if count > MAX_TENANTS:
+        raise TenantLimitExceeded(
+            f"A flag can target at most {MAX_TENANTS} tenants per environment.",
+            {"limit": MAX_TENANTS, "received": count},
+        )
+
+
+def _check_fields(body, allowed: set[str]) -> dict:
+    """Require a JSON object; return a problem for every unknown field."""
+    if not isinstance(body, dict):
+        raise ValidationError({"body": "Must be a JSON object."})
+    return {field: "Unknown field." for field in body.keys() - allowed}
+
+
+def _check_version(body: dict, problems: dict) -> int:
+    version = body.get("version")
+    # bool is a subclass of int, so check the exact type.
+    if type(version) is not int or not 1 <= version <= MAX_VERSION:
+        problems["version"] = "Required. Must be a positive integer."
+    return version
+
+
+def parse_state_change(body) -> tuple[int, str | None, list[str] | None]:
+    """Return (version, status, tenants); None means "keep the stored value"."""
+    problems = _check_fields(body, {"version", "status", "tenants"})
+    version = _check_version(body, problems)
+    if "status" not in body and "tenants" not in body:
+        problems["body"] = "Provide status, tenants or both."
+    if "status" in body and body["status"] not in STATUSES:
+        problems["status"] = f"Must be one of {', '.join(STATUSES)}."
+    if problems:
+        raise ValidationError(problems)
+
+    tenants = clean_tenants(body["tenants"]) if "tenants" in body else None
+    return version, body.get("status"), tenants
+
+
+def parse_evaluation(args) -> tuple[str, str, str]:
+    """Return (flag_key, environment, tenant_id) from query parameters."""
+    problems = {}
+    flag_key = args.get("flag_key")
+    environment = args.get("environment")
+    tenant_id = clean_tenant_id(args.get("tenant_id"))
+    if not is_flag_key(flag_key):
+        problems["flag_key"] = "Required. Must be a valid flag key."
+    if environment not in ENVIRONMENTS:
+        problems["environment"] = f"Required. Must be one of {', '.join(ENVIRONMENTS)}."
+    if tenant_id is None:
+        problems["tenant_id"] = "Required. Must be a valid tenant ID."
+    if problems:
+        raise ValidationError(problems)
+    return flag_key, environment, tenant_id
+
+
+_METADATA_LENGTHS = {"name": (1, 100), "description": (0, 500), "owner": (0, 100)}
+
+
+def _clean_metadata(body: dict, problems: dict) -> dict[str, str]:
+    """Trim and check whichever metadata fields are present."""
+    cleaned = {}
+    for field, (shortest, longest) in _METADATA_LENGTHS.items():
+        if field not in body:
+            continue
+        value = body[field].strip() if isinstance(body[field], str) else None
+        if value is None or not shortest <= len(value) <= longest:
+            problems[field] = f"Must be text of {shortest} to {longest} characters."
+        else:
+            cleaned[field] = value
+    return cleaned
+
+
+def parse_new_flag(body) -> dict[str, str]:
+    problems = _check_fields(body, {"key", *_METADATA_LENGTHS})
+    key = body.get("key")
+    if not is_flag_key(key):
+        problems["key"] = (
+            f"Required. Use 1 to {MAX_KEY_LENGTH} lowercase letters and digits, separated by single hyphens."
+        )
+    elif key in RESERVED_KEYS:
+        problems["key"] = "This key is reserved."
+    if "name" not in body:
+        problems["name"] = "Required."
+    metadata = _clean_metadata(body, problems)
+    if problems:
+        raise ValidationError(problems)
+    return {"key": key, "description": "", "owner": "", **metadata}
+
+
+def parse_metadata_change(body) -> tuple[int, dict[str, str]]:
+    """Return (version, changed fields)."""
+    problems = _check_fields(body, {"version", *_METADATA_LENGTHS})
+    if "key" in problems:
+        problems["key"] = "The key can't be changed."
+    version = _check_version(body, problems)
+    changes = _clean_metadata(body, problems)
+    if not problems and not changes:
+        problems["body"] = "Provide name, description or owner."
+    if problems:
+        raise ValidationError(problems)
+    return version, changes
+
+
+def parse_added_tenants(body) -> list[str]:
+    problems = _check_fields(body, {"tenant_ids"})
+    ids = body.get("tenant_ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_TENANTS_PER_ADD:
+        problems["tenant_ids"] = f"Required. Must be a list of 1 to {MAX_TENANTS_PER_ADD} tenant IDs."
+    if problems:
+        raise ValidationError(problems)
+    return clean_tenants(ids, field="tenant_ids")
+
+
+def parse_bulk_evaluation(body) -> tuple[str, str, list[str]]:
+    """Return (environment, tenant_id, flag_keys without duplicates)."""
+    problems = _check_fields(body, {"environment", "tenant_id", "flag_keys"})
+    environment, keys = body.get("environment"), body.get("flag_keys")
+    tenant_id = clean_tenant_id(body.get("tenant_id"))
+    if environment not in ENVIRONMENTS:
+        problems["environment"] = f"Required. Must be one of {', '.join(ENVIRONMENTS)}."
+    if tenant_id is None:
+        problems["tenant_id"] = "Required. Must be a valid tenant ID."
+    if not isinstance(keys, list) or not 1 <= len(keys) <= MAX_BULK_FLAGS or not all(map(is_flag_key, keys)):
+        problems["flag_keys"] = f"Required. Must be a list of 1 to {MAX_BULK_FLAGS} valid flag keys."
+    if problems:
+        raise ValidationError(problems)
+    return environment, tenant_id, list(dict.fromkeys(keys))
+
+
+def encode_cursor(key: str) -> str:
+    return base64.urlsafe_b64encode(key.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> str | None:
+    try:
+        key = base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True).decode()
+    except (binascii.Error, ValueError):
+        return None
+    return key if is_flag_key(key) else None
+
+
+def parse_listing(args) -> tuple[str, int, str | None]:
+    """Return (search, limit, key to start after) from query parameters."""
+    problems = {}
+    search = args.get("search", "").strip().lower()
+    if len(search) > MAX_SEARCH_LENGTH:
+        problems["search"] = f"Must be at most {MAX_SEARCH_LENGTH} characters."
+    limit = args.get("limit", str(DEFAULT_PAGE_SIZE))
+    if not re.fullmatch(r"[0-9]{1,3}", limit) or not 1 <= int(limit) <= MAX_PAGE_SIZE:
+        problems["limit"] = f"Must be a number from 1 to {MAX_PAGE_SIZE}."
+    after = None
+    if args.get("cursor"):
+        after = _decode_cursor(args["cursor"])
+        if after is None:
+            problems["cursor"] = "Invalid cursor."
+    if problems:
+        raise ValidationError(problems)
+    return search, int(limit), after

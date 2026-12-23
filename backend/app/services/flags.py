@@ -1,0 +1,116 @@
+import logging
+from collections.abc import Callable
+
+from ..errors import EnvironmentNotFound, FlagNotFound, ValidationError, VersionConflict
+from ..repository import ATTEMPTS, Repository, backoff
+from ..validation import (
+    ENVIRONMENTS,
+    check_tenant_count,
+    clean_tenant_id,
+    encode_cursor,
+    is_flag_key,
+    parse_added_tenants,
+    parse_listing,
+    parse_metadata_change,
+    parse_new_flag,
+    parse_state_change,
+)
+
+log = logging.getLogger(__name__)
+
+# Shown when an environment item is missing, which should never happen.
+_MISSING_SUMMARY = {"status": "OFF", "tenant_count": 0, "version": 0}
+_MISSING_DETAILS = {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 0, "updated_at": None}
+
+
+def _complete(key: str, environments: dict[str, dict], missing: dict) -> dict[str, dict]:
+    """All environments in display order, with missing ones shown as OFF."""
+    for env in ENVIRONMENTS:
+        if env not in environments:
+            log.error("flag %s has no %s item", key, env)
+    return {env: environments.get(env, missing) for env in ENVIRONMENTS}
+
+
+def _check_path(key: str, env: str | None = None) -> None:
+    if env is not None and env not in ENVIRONMENTS:
+        raise EnvironmentNotFound()
+    if not is_flag_key(key):
+        raise FlagNotFound()
+
+
+class FlagService:
+    def __init__(self, repository: Repository):
+        self.repository = repository
+
+    def list_flags(self, args) -> dict:
+        search, limit, after = parse_listing(args)
+        matches = [
+            flag for flag in self.repository.list_flags()
+            if search in flag[0]["key"] and (after is None or flag[0]["key"] > after)
+        ]
+        items = [
+            {**meta, "environments": _complete(meta["key"], environments, _MISSING_SUMMARY)}
+            for meta, environments in matches[:limit]
+        ]
+        more = len(matches) > limit
+        return {"items": items, "next_cursor": encode_cursor(items[-1]["key"]) if more else None}
+
+    def create_flag(self, body) -> dict:
+        flag = parse_new_flag(body)
+        self.repository.create_flag(**flag)
+        return self.get_flag(flag["key"])
+
+    def edit_flag(self, key: str, body) -> dict:
+        _check_path(key)
+        version, changes = parse_metadata_change(body)
+        self.repository.update_metadata(key, version, changes)
+        return self.get_flag(key)
+
+    def delete_flag(self, key: str) -> None:
+        _check_path(key)
+        self.repository.delete_flag(key)
+
+    def get_flag(self, key: str) -> dict:
+        flag = self.repository.get_flag(key) if is_flag_key(key) else None
+        if flag is None:
+            raise FlagNotFound()
+        meta, environments = flag
+        return {**meta, "environments": _complete(key, environments, _MISSING_DETAILS)}
+
+    def change_state(self, key: str, env: str, body) -> dict:
+        _check_path(key, env)
+        version, status, tenants = parse_state_change(body)
+        updated = self.repository.update_environment(key, env, version, status, tenants)
+        return {"environment": env, **updated}
+
+    def add_tenants(self, key: str, env: str, body) -> dict:
+        _check_path(key, env)
+        added = parse_added_tenants(body)
+        return self._change_tenants(key, env, lambda tenants: tenants | set(added))
+
+    def remove_tenant(self, key: str, env: str, tenant_id: str) -> dict:
+        _check_path(key, env)
+        removed = clean_tenant_id(tenant_id)
+        if removed is None:
+            raise ValidationError({"tenant_id": "Must be a valid tenant ID."})
+        return self._change_tenants(key, env, lambda tenants: tenants - {removed})
+
+    def _change_tenants(self, key: str, env: str, change: Callable[[set[str]], set[str]]) -> dict:
+        """Read, modify and write the list, starting over if someone else changed it."""
+        for attempt in range(ATTEMPTS):
+            current = self.repository.get_environment(key, env)
+            if current is None:
+                raise FlagNotFound()
+            before = set(current["tenants"])
+            after = change(before)
+            if after == before:
+                return {"environment": env, **current}
+            check_tenant_count(len(after))
+            try:
+                updated = self.repository.update_environment(
+                    key, env, current["version"], None, sorted(after))
+                return {"environment": env, **updated}
+            except VersionConflict:
+                if attempt == ATTEMPTS - 1:
+                    raise
+                backoff(attempt)

@@ -1,0 +1,66 @@
+# There is no authentication yet: keep every port bound to 127.0.0.1.
+services:
+  app:
+    build:
+      context: .
+      target: runtime
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      TABLE_NAME: feature_flags
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      CREATE_TABLE: "true"
+      SEED_DATA: "true"
+      LOG_LEVEL: INFO
+      EVAL_CACHE_TTL_SECONDS: "5"
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-6}
+    depends_on:
+      - dynamodb
+
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    # A new named volume is owned by root. Local development only.
+    user: root
+    command: -jar DynamoDBLocal.jar -sharedDb -dbPath /home/dynamodblocal/data
+    ports:
+      # Only for inspecting data from the host; the app uses the internal network.
+      - "127.0.0.1:${DYNAMODB_HOST_PORT:-8001}:8000"
+    volumes:
+      - dynamodb-data:/home/dynamodblocal/data
+
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+    depends_on:
+      - dynamodb
+
+  frontend-tests:
+    profiles: [test]
+    build:
+      context: .
+      target: frontend-test
+
+  load:
+    profiles: [load]
+    image: grafana/k6:2.4.0
+    command: run /scripts/evaluate.js
+    environment:
+      BASE_URL: http://app:8080
+      RATE: ${RATE:-1000}
+    volumes:
+      - ./load-test:/scripts:ro
+    depends_on:
+      - app
+
+volumes:
+  dynamodb-data:
