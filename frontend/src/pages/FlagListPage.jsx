@@ -3,12 +3,15 @@ import { Link, useLocation } from 'react-router-dom'
 import { listFlags } from '../api.js'
 import ErrorBanner from '../components/ErrorBanner.jsx'
 import FlagTable from '../components/FlagTable.jsx'
+import { canEditFlags } from '../permissions.js'
+import { useUser } from '../user.js'
 
 const SEARCH_DELAY_MS = 300
 
 export default function FlagListPage() {
   // The list is eventually consistent, so it may briefly contain a flag that was just deleted.
   const deletedKey = useLocation().state?.deletedKey
+  const user = useUser()
   const [input, setInput] = useState('')
   const [search, setSearch] = useState('')
   const [flags, setFlags] = useState(null)
@@ -66,9 +69,11 @@ export default function FlagListPage() {
           value={input}
           onChange={(event) => setInput(event.target.value)}
         />
-        <Link className="button primary" to="/flags/new">
-          New flag
-        </Link>
+        {canEditFlags(user) && (
+          <Link className="button primary" to="/flags/new">
+            New flag
+          </Link>
+        )}
       </div>
       <ErrorBanner error={error} />
       {visible?.length > 0 && <FlagTable flags={visible} onStateChange={updateState} />}

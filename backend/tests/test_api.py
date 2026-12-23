@@ -3,6 +3,8 @@ import pytest
 from app import create_app
 from app.config import Config
 
+from conftest import sign_in
+
 PROD = "/api/v1/flags/new-checkout/environments/prod"
 
 
@@ -40,12 +42,15 @@ def test_details(client):
     created_at = body["created_at"]
     assert body == {
         "key": "new-checkout", "name": "New checkout", "description": "Redesigned checkout flow",
-        "owner": "payments", "created_at": created_at, "updated_at": created_at, "version": 1,
+        "owner": "payments", "created_at": created_at, "updated_at": created_at, "updated_by": "system", "version": 1,
         "environments": {
-            "dev": {"status": "ON", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": created_at},
+            "dev": {"status": "ON", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": created_at,
+                    "updated_by": "system"},
             "staging": {"status": "TARGETED", "tenants": ["acme", "globex"], "tenant_count": 2,
-                        "version": 1, "updated_at": created_at},
-            "prod": {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": created_at},
+                        "version": 1, "updated_at": created_at,
+                    "updated_by": "system"},
+            "prod": {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": created_at,
+                    "updated_by": "system"},
         },
     }
 
@@ -70,7 +75,7 @@ def test_change_state_and_keep_list_when_off(client):
     updated_at = body.pop("updated_at")
     assert updated_at.endswith("Z")
     assert body == {"environment": "prod", "status": "TARGETED", "tenants": ["acme", "globex"],
-                    "tenant_count": 2, "version": 2}
+                    "tenant_count": 2, "version": 2, "updated_by": "test-user"}
     assert evaluate(client, "acme").get_json() == {
         "flag_key": "new-checkout", "environment": "prod", "tenant_id": "acme",
         "enabled": True, "reason": "TENANT_TARGETED"}
@@ -156,7 +161,9 @@ def test_unknown_paths(client):
 
 
 def test_storage_unavailable():
-    client = create_app(Config(dynamodb_endpoint="http://127.0.0.1:1")).test_client()
+    app = create_app(Config(dynamodb_endpoint="http://127.0.0.1:1", session_secret="test",
+                            session_cookie_secure=False))
+    client = sign_in(app, "product_user")
     response = client.get("/api/v1/flags")
     assert (response.status_code, error_code(response)) == (503, "STORAGE_UNAVAILABLE")
 

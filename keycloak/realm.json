@@ -1,0 +1,62 @@
+{
+  "realm": "feature-flags",
+  "enabled": true,
+  "sslRequired": "none",
+  "roles": {
+    "realm": [
+      { "name": "manager", "description": "Views flags and turns them on or off in prod" },
+      { "name": "developer", "description": "Creates and changes flags, but can't turn them on in prod" },
+      { "name": "product_user", "description": "Views flags" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "feature-flags",
+      "name": "Feature flags",
+      "secret": "local-dev-only",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:8080/auth/callback"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8080/"
+      },
+      "protocolMappers": [
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "manager", "enabled": true, "emailVerified": true,
+      "firstName": "Maya", "lastName": "Manager", "email": "manager@example.com",
+      "credentials": [{ "type": "password", "value": "manager" }],
+      "realmRoles": ["manager"]
+    },
+    {
+      "username": "developer", "enabled": true, "emailVerified": true,
+      "firstName": "Devon", "lastName": "Developer", "email": "developer@example.com",
+      "credentials": [{ "type": "password", "value": "developer" }],
+      "realmRoles": ["developer"]
+    },
+    {
+      "username": "product", "enabled": true, "emailVerified": true,
+      "firstName": "Paula", "lastName": "Product", "email": "product@example.com",
+      "credentials": [{ "type": "password", "value": "product" }],
+      "realmRoles": ["product_user"]
+    }
+  ]
+}

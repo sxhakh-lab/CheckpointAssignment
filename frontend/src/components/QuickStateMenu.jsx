@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { changeState, getFlag } from '../api.js'
 import { STATUS_LABELS } from '../environments.js'
+import { canSetState } from '../permissions.js'
+import { useUser } from '../user.js'
 import ConfirmProdChange from './ConfirmProdChange.jsx'
 import ErrorBanner from './ErrorBanner.jsx'
 import StateBadge from './StateBadge.jsx'
@@ -9,6 +11,7 @@ import StateBadge from './StateBadge.jsx'
 /** A state badge that opens a menu for changing the state in place. */
 export default function QuickStateMenu({ flagKey, env, state, onChange }) {
   const navigate = useNavigate()
+  const user = useUser()
   const trigger = useRef(null)
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(null) // the status waiting for confirmation
@@ -55,6 +58,11 @@ export default function QuickStateMenu({ flagKey, env, state, onChange }) {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
   }
 
+  const choices = Object.entries(STATUS_LABELS).filter(
+    ([status]) => status === state.status || canSetState(user, env, status),
+  )
+  if (choices.length === 1 && !error) return <StateBadge state={state} /> // nothing to change to
+
   return (
     <div className="quick-state" onKeyDown={closeOnEscape} onBlur={closeOnLeave}>
       <button
@@ -70,7 +78,7 @@ export default function QuickStateMenu({ flagKey, env, state, onChange }) {
       </button>
       {open && (
         <div className="menu">
-          {Object.entries(STATUS_LABELS).map(([status, label]) => (
+          {choices.map(([status, label]) => (
             <button key={status} type="button" aria-pressed={status === state.status} onClick={() => choose(status)}>
               {label}
             </button>

@@ -68,7 +68,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 | Tenant list | Kept when the state becomes Off or On, but ignored |
 | Unknown flag | 404. Callers must treat any error as "off". |
 | Unknown tenant | Not an error; it is simply not targeted |
-| Permissions | Every signed-in user can edit everything. Prod changes need confirmation in the UI. |
+| Permissions | Three roles: `manager`, `developer` and `product_user` (section 7). Prod changes need confirmation in the UI. |
 | Deployment | Local Docker only. Environment variables allow pointing at real DynamoDB. |
 
 ### Scope by milestone
@@ -84,7 +84,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 
 **Until M5 there is no authentication.** Ports are bound to `127.0.0.1`, and the service must not be exposed or deployed before then.
 
-**Out of scope:** percentage rollouts, user-level targeting, non-boolean flags, scheduled changes, approval flows, roles, client SDKs, AWS infrastructure.
+**Out of scope:** percentage rollouts, user-level targeting, non-boolean flags, scheduled changes, approval flows, client SDKs, AWS infrastructure.
 
 ## 3. Architecture
 
@@ -381,6 +381,16 @@ React's own state is sufficient. Add `react-router-dom` in M2; no state library.
 | Method | OIDC single sign-on, authorization code flow with PKCE | Secret API key | Publishable key |
 | Sent as | Session cookie: `HttpOnly`, `Secure`, `SameSite=Lax` | `Authorization: Bearer ffs_...` | `Authorization: Bearer ffp_...` |
 | Can access | Management and evaluation | Evaluation, one environment | Evaluation, one environment, allowed origins |
+
+Roles come from the identity provider at sign-in. Sessions last one hour, which bounds how long a role change takes.
+
+| | `manager` | `developer` | `product_user` |
+|---|---|---|---|
+| View flags | Yes | Yes | Yes |
+| Create, edit and delete flags | No | Yes | No |
+| Change dev and staging | No | Yes | No |
+| Turn on in prod, or change the tenant list while it is on | Yes | No | No |
+| Turn off in prod | Yes | Yes | No |
 
 - Each key belongs to one application and one environment. A request for another environment gets 403.
 - Only a SHA-256 hash of the key is stored, which is sufficient for long random values. The full key is shown once.

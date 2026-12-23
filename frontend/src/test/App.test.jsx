@@ -7,6 +7,9 @@ import App from '../App.jsx'
 
 vi.mock('../api.js', async (original) => ({
   ...(await original()),
+  getMe: vi.fn(),
+  goToSignIn: vi.fn(),
+  signOut: vi.fn(),
   listFlags: vi.fn(),
   getFlag: vi.fn(),
   createFlag: vi.fn(),
@@ -36,8 +39,12 @@ const conflict = () =>
     current_version: 5,
   })
 
+const signedInAs = (...roles) =>
+  api.getMe.mockResolvedValue({ username: 'dana', name: 'Dana', roles })
+
 beforeEach(() => {
   vi.resetAllMocks()
+  signedInAs('manager', 'developer')
   api.listFlags.mockResolvedValue({ items: [makeFlag()], next_cursor: null })
   api.getFlag.mockResolvedValue(makeFlag())
   api.changeState.mockImplementation(async (_key, _env, change) =>
@@ -202,7 +209,7 @@ test('a conflict keeps the input until the user reloads', async () => {
 test('create opens the new flag', async () => {
   api.createFlag.mockResolvedValue(makeFlag())
   const user = open('/flags/new')
-  await user.type(screen.getByLabelText(/^Key/), 'checkout')
+  await user.type(await screen.findByLabelText(/^Key/), 'checkout')
   await user.type(screen.getByLabelText('Name'), 'Checkout')
   await user.click(button('Create flag'))
   await card('dev')
@@ -246,4 +253,87 @@ test('delete shows why it was refused', async () => {
   await user.type(dialog.getByRole('textbox'), 'checkout')
   await user.click(dialog.getByRole('button', { name: 'Delete' }))
   await dialog.findByText('Turn it off in prod first.')
+})
+
+// --- roles ---
+
+const optionStates = (select) => Object.fromEntries([...select.options].map((o) => [o.value, !o.disabled]))
+
+test('a product user can only look', async () => {
+  signedInAs('product_user')
+  open()
+  await screen.findByText('Name of checkout')
+  expect(screen.queryByRole('link', { name: 'New flag' })).toBeNull()
+  expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Sign out'])
+})
+
+test('a product user sees read-only details', async () => {
+  signedInAs('product_user')
+  open('/flags/checkout')
+  for (const env of ['dev', 'staging', 'prod']) {
+    const view = await card(env)
+    expect(view.getByLabelText(/^State/).disabled).toBe(true)
+    expect(view.getByRole('textbox').matches(':disabled')).toBe(true)
+    expect(view.queryByRole('button', { name: 'Save' })).toBeNull()
+  }
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+})
+
+test('a developer can change dev but not turn prod on', async () => {
+  signedInAs('developer')
+  open('/flags/checkout')
+  const dev = await card('dev')
+  expect(optionStates(dev.getByLabelText(/^State/))).toEqual({ OFF: true, ON: true, TARGETED: true })
+  const prod = await card('prod')
+  expect(optionStates(prod.getByLabelText(/^State/))).toEqual({ OFF: true, ON: false, TARGETED: false })
+  prod.getByText(/Only a manager can turn this on/)
+  screen.getByRole('button', { name: 'Edit' })
+})
+
+test('a developer can turn prod off from the list', async () => {
+  signedInAs('developer')
+  const live = makeFlag()
+  live.environments.prod = state('ON')
+  api.listFlags.mockResolvedValue({ items: [live], next_cursor: null })
+  const user = open()
+  await user.click(await badge('prod'))
+  expect(screen.queryByRole('button', { name: 'Specific tenants' })).toBeNull()
+  await user.click(button('Off'))
+  await user.click(button('Change prod'))
+  expect(api.changeState).toHaveBeenCalledWith('checkout', 'prod', { status: 'OFF', version: 1 })
+})
+
+test('a manager can change prod only', async () => {
+  signedInAs('manager')
+  open('/flags/checkout')
+  const dev = await card('dev')
+  expect(dev.queryByRole('button', { name: 'Save' })).toBeNull()
+  const prod = await card('prod')
+  expect(optionStates(prod.getByLabelText(/^State/))).toEqual({ OFF: true, ON: true, TARGETED: true })
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+})
+
+test('a manager cannot open the create form', async () => {
+  signedInAs('manager')
+  open('/flags/new')
+  await screen.findByText('Only a developer can create flags.')
+})
+
+test('visitors are sent to sign in', async () => {
+  api.getMe.mockRejectedValue(new api.ApiError(401, 'UNAUTHENTICATED', 'Sign in.'))
+  open()
+  await waitFor(() => expect(api.goToSignIn).toHaveBeenCalled())
+  expect(api.listFlags).not.toHaveBeenCalled()
+})
+
+test('an expired session offers to sign in again and keeps the input', async () => {
+  const user = open('/flags/checkout')
+  const dev = await card('dev')
+  api.changeState.mockRejectedValueOnce(new api.ApiError(401, 'UNAUTHENTICATED', 'Sign in.'))
+  await user.type(dev.getByRole('textbox', { name: 'Add tenant IDs' }), 'mine{Enter}')
+  await user.click(dev.getByRole('button', { name: 'Save' }))
+  await dev.findByText('Your session has expired.')
+  dev.getByText('mine')
+  dev.getByRole('button', { name: 'Sign in again' })
 })

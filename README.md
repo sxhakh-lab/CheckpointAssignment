@@ -5,7 +5,8 @@ Developers and product managers use the web UI; applications ask the evaluation 
 
 **Stack:** Flask, DynamoDB (DynamoDB Local in Docker), React, Docker Compose. The full design is in [plan.md](plan.md).
 
-> **There is no authentication yet.** Ports are bound to `127.0.0.1`; do not expose or deploy the service.
+> The Docker Compose setup is for local use only: its passwords and secrets are public, and ports are bound to
+> `127.0.0.1`.
 
 ## Status
 
@@ -15,7 +16,8 @@ Developers and product managers use the web UI; applications ask the evaluation 
 | Tenant targeting | Done |
 | Evaluation API, single and bulk, with an in-process cache | Done |
 | Redis cache, in the service and in applications | Planned, see [Caching](#caching) |
-| Authentication and API keys | Planned |
+| Sign-in with roles, and API keys for backend services | Done |
+| Publishable keys and rate limiting for browser applications | Planned |
 | Audit log | Planned |
 
 ## Run
@@ -26,11 +28,43 @@ Requires Docker.
 docker compose up --build
 ```
 
-Open http://localhost:8080. Three sample flags are created on the first start.
+### Sign in
 
+Open http://localhost:8080 (not `127.0.0.1`, which breaks sign-in) and use one of these test users:
+
+| Username | Password | Role | Can do |
+|---|---|---|---|
+| `manager` | `manager` | `manager` | View flags, and turn them on or off in prod |
+| `developer` | `developer` | `developer` | Create, edit and delete flags, change dev and staging, turn prod off |
+| `product` | `product` | `product_user` | View flags only |
+
+See [Roles](#roles) for the exact rules. These accounts exist only in the local test setup.
+
+Sign-in uses Keycloak, which can take a minute or more to start. Until then, the sign-in page keeps retrying.
+
+### Data
+
+Three sample flags are created on the first start.
 Data survives `docker compose down`; `docker compose down -v` resets it.
 
 DynamoDB Local is published on `127.0.0.1:8001`. Set `DYNAMODB_HOST_PORT` to use another port.
+
+## Roles
+
+| | `manager` | `developer` | `product_user` |
+|---|---|---|---|
+| View flags | Yes | Yes | Yes |
+| Create, edit and delete flags | No | Yes | No |
+| Change dev and staging | No | Yes | No |
+| Turn a flag on in prod, for everyone or for specific tenants | Yes | No | No |
+| Turn a flag off in prod | Yes | Yes | No |
+
+Changing the tenant list of a flag that is on in prod counts as turning it on. A user with several roles may do what
+any of them allows. The server enforces the rules (`backend/app/permissions.py`); the UI only hides what isn't allowed.
+
+To compare roles side by side, use a private window or a second browser. To change users or roles, open the Keycloak
+console at http://localhost:8180 (`admin` / `admin`, realm `feature-flags`), or edit `keycloak/realm.json` to make the
+change permanent. A role change applies at the next sign-in; sessions last one hour.
 
 ## Flag states
 
@@ -61,10 +95,26 @@ Base path: `/api/v1`
 
 `GET /healthz` (no base path) reports that the process is up.
 
+### Authentication
+
+- **Applications** send an API key: `Authorization: Bearer ffs_...`. A key belongs to one application and one
+  environment, and only works for evaluation.
+- **People** use the session cookie from signing in. Requests that change something must also have the UI's `Origin`.
+
+Create a key, which is shown only once, or revoke it, which takes up to a minute:
+
+```
+docker compose exec app python -m app.keys create --app billing --env staging
+docker compose exec app python -m app.keys revoke <id>
+```
+
+A missing or invalid key returns 401. Another environment, or an action your role doesn't allow, returns 403.
+
 ### Evaluate a flag
 
 ```
-curl 'localhost:8080/api/v1/evaluate?flag_key=new-checkout&environment=staging&tenant_id=acme'
+curl -H 'Authorization: Bearer ffs_...' \
+  'localhost:8080/api/v1/evaluate?flag_key=new-checkout&environment=staging&tenant_id=acme'
 ```
 
 ```json
@@ -75,12 +125,14 @@ Applications should use a short timeout and treat any error as "off".
 
 ### Create a flag and turn it on
 
-```
-curl -X POST localhost:8080/api/v1/flags -H 'Content-Type: application/json' \
-  -d '{"key": "my-feature", "name": "My feature", "description": "What it does", "owner": "web"}'
+These need a signed-in user, so the simplest way is the UI. The requests it sends are:
 
-curl -X PATCH localhost:8080/api/v1/flags/my-feature/environments/prod -H 'Content-Type: application/json' \
-  -d '{"status": "TARGETED", "tenants": ["acme", "globex"], "version": 1}'
+```
+POST /api/v1/flags                                   (developer)
+{"key": "my-feature", "name": "My feature", "description": "What it does", "owner": "web"}
+
+PATCH /api/v1/flags/my-feature/environments/prod     (manager)
+{"status": "TARGETED", "tenants": ["acme", "globex"], "version": 1}
 ```
 
 `version` is the environment's current version. If someone changed it in the meantime, the request fails with 409.
@@ -116,19 +168,20 @@ docker compose --profile test run --rm --build tests
 docker compose --profile test run --rm --build frontend-tests
 ```
 
-Load test, with the service running (`RATE` is requests per second, default 1000):
+Load test, with the service running and an API key for prod (`RATE` is requests per second, default 1000):
 
 ```
-docker compose --profile load run --rm load
+docker compose --profile load run --rm -e API_KEY=ffs_... load
 ```
 
 It passes if p99 is under 50 ms with no failed or skipped requests. **The target is not met yet:** on a busy
-development machine the service reached about 960 requests/s with a p99 of 245 ms. `WEB_CONCURRENCY` sets the number of
+development machine the service reached about 930 to 960 requests/s, with a p99 between 245 and 725 ms. `WEB_CONCURRENCY` sets the number of
 worker processes (default 6 in Compose).
 
 ## Development
 
 With the service running: `cd frontend && npm install && npm run dev`. API calls are proxied to port 8080.
+Sign in at http://localhost:8080 first; the development server shares that session.
 
 Successful evaluations are logged only with `LOG_LEVEL=DEBUG`; errors are always logged.
 
@@ -136,5 +189,6 @@ Successful evaluations are logged only with `LOG_LEVEL=DEBUG`; errors are always
 backend/app/       routes (HTTP), services (rules), repository.py (all DynamoDB access)
 backend/tests/     pytest, against DynamoDB Local
 frontend/src/      React app and tests
+keycloak/          test realm with the three roles and users
 load-test/         k6 script
 ```

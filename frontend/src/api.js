@@ -7,10 +7,10 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, options) {
+async function fetchJson(url, options) {
   let response
   try {
-    response = await fetch(`/api/v1${path}`, options)
+    response = await fetch(url, options)
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', 'The service could not be reached.')
   }
@@ -28,6 +28,8 @@ async function request(path, options) {
   return body
 }
 
+const request = (path, options) => fetchJson(`/api/v1${path}`, options)
+
 const send = (method, path, body) =>
   request(path, {
     method,
@@ -36,6 +38,18 @@ const send = (method, path, body) =>
   })
 
 const flagPath = (key) => `/flags/${encodeURIComponent(key)}`
+
+export const getMe = () => request('/me')
+
+export function goToSignIn() {
+  const next = window.location.pathname
+  window.location.assign(`/auth/login?next=${encodeURIComponent(next)}`)
+}
+
+export async function signOut() {
+  const { redirect } = await fetchJson('/auth/logout', { method: 'POST' })
+  window.location.assign(redirect) // ends the identity provider's session too
+}
 
 export function listFlags({ search = '', cursor = null } = {}) {
   const query = new URLSearchParams()

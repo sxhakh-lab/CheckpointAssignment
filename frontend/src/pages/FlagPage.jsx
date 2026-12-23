@@ -6,6 +6,8 @@ import EnvironmentCard from '../components/EnvironmentCard.jsx'
 import ErrorBanner from '../components/ErrorBanner.jsx'
 import FlagForm from '../components/FlagForm.jsx'
 import { ENVIRONMENTS } from '../environments.js'
+import { canEditFlags } from '../permissions.js'
+import { useUser } from '../user.js'
 
 export default function FlagPage() {
   const { key } = useParams()
@@ -13,6 +15,7 @@ export default function FlagPage() {
 }
 
 function FlagDetails({ flagKey }) {
+  const user = useUser()
   const [flag, setFlag] = useState(null)
   const [error, setError] = useState(null)
   const [editing, setEditing] = useState(false)
@@ -55,14 +58,16 @@ function FlagDetails({ flagKey }) {
             {flag.description && <p>{flag.description}</p>}
             {flag.owner && <p className="hint">Owner: {flag.owner}</p>}
           </div>
-          <div className="actions">
-            <button type="button" onClick={() => setEditing(true)}>
-              Edit
-            </button>
-            <button type="button" onClick={() => setDeleting(true)}>
-              Delete
-            </button>
-          </div>
+          {canEditFlags(user) && (
+            <div className="actions">
+              <button type="button" onClick={() => setEditing(true)}>
+                Edit
+              </button>
+              <button type="button" onClick={() => setDeleting(true)}>
+                Delete
+              </button>
+            </div>
+          )}
         </header>
       )}
       <div className="cards">

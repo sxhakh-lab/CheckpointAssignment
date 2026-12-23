@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable
 
 from ..errors import EnvironmentNotFound, FlagNotFound, ValidationError, VersionConflict
+from ..permissions import User
 from ..repository import ATTEMPTS, Repository, backoff
 from ..validation import (
     ENVIRONMENTS,
@@ -20,7 +21,8 @@ log = logging.getLogger(__name__)
 
 # Shown when an environment item is missing, which should never happen.
 _MISSING_SUMMARY = {"status": "OFF", "tenant_count": 0, "version": 0}
-_MISSING_DETAILS = {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 0, "updated_at": None}
+_MISSING_DETAILS = {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 0, "updated_at": None,
+                    "updated_by": None}
 
 
 def _complete(key: str, environments: dict[str, dict], missing: dict) -> dict[str, dict]:
@@ -55,18 +57,21 @@ class FlagService:
         more = len(matches) > limit
         return {"items": items, "next_cursor": encode_cursor(items[-1]["key"]) if more else None}
 
-    def create_flag(self, body) -> dict:
+    def create_flag(self, user: User, body) -> dict:
+        user.check_can_edit_flags()
         flag = parse_new_flag(body)
-        self.repository.create_flag(**flag)
+        self.repository.create_flag(**flag, actor=user.username)
         return self.get_flag(flag["key"])
 
-    def edit_flag(self, key: str, body) -> dict:
+    def edit_flag(self, user: User, key: str, body) -> dict:
+        user.check_can_edit_flags()
         _check_path(key)
         version, changes = parse_metadata_change(body)
-        self.repository.update_metadata(key, version, changes)
+        self.repository.update_metadata(key, version, changes, user.username)
         return self.get_flag(key)
 
-    def delete_flag(self, key: str) -> None:
+    def delete_flag(self, user: User, key: str) -> None:
+        user.check_can_edit_flags()
         _check_path(key)
         self.repository.delete_flag(key)
 
@@ -77,30 +82,45 @@ class FlagService:
         meta, environments = flag
         return {**meta, "environments": _complete(key, environments, _MISSING_DETAILS)}
 
-    def change_state(self, key: str, env: str, body) -> dict:
+    def change_state(self, user: User, key: str, env: str, body) -> dict:
         _check_path(key, env)
+        user.check_can_change(env)
         version, status, tenants = parse_state_change(body)
-        updated = self.repository.update_environment(key, env, version, status, tenants)
+        resulting_status = status
+        if status is None:
+            current = self.repository.get_environment(key, env)
+            if current is None:
+                raise FlagNotFound()
+            if current["version"] != version:
+                raise VersionConflict(current["version"])
+            # The update below requires the same version, so this status can't change before it.
+            resulting_status = current["status"]
+        user.check_can_set(env, resulting_status)
+        updated = self.repository.update_environment(key, env, version, status, tenants, user.username)
         return {"environment": env, **updated}
 
-    def add_tenants(self, key: str, env: str, body) -> dict:
+    def add_tenants(self, user: User, key: str, env: str, body) -> dict:
         _check_path(key, env)
+        user.check_can_change(env)
         added = parse_added_tenants(body)
-        return self._change_tenants(key, env, lambda tenants: tenants | set(added))
+        return self._change_tenants(user, key, env, lambda tenants: tenants | set(added))
 
-    def remove_tenant(self, key: str, env: str, tenant_id: str) -> dict:
+    def remove_tenant(self, user: User, key: str, env: str, tenant_id: str) -> dict:
         _check_path(key, env)
+        user.check_can_change(env)
         removed = clean_tenant_id(tenant_id)
         if removed is None:
             raise ValidationError({"tenant_id": "Must be a valid tenant ID."})
-        return self._change_tenants(key, env, lambda tenants: tenants - {removed})
+        return self._change_tenants(user, key, env, lambda tenants: tenants - {removed})
 
-    def _change_tenants(self, key: str, env: str, change: Callable[[set[str]], set[str]]) -> dict:
+    def _change_tenants(self, user: User, key: str, env: str,
+                        change: Callable[[set[str]], set[str]]) -> dict:
         """Read, modify and write the list, starting over if someone else changed it."""
         for attempt in range(ATTEMPTS):
             current = self.repository.get_environment(key, env)
             if current is None:
                 raise FlagNotFound()
+            user.check_can_set(env, current["status"])
             before = set(current["tenants"])
             after = change(before)
             if after == before:
@@ -108,7 +128,7 @@ class FlagService:
             check_tenant_count(len(after))
             try:
                 updated = self.repository.update_environment(
-                    key, env, current["version"], None, sorted(after))
+                    key, env, current["version"], None, sorted(after), user.username)
                 return {"environment": env, **updated}
             except VersionConflict:
                 if attempt == ATTEMPTS - 1:

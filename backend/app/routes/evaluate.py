@@ -1,5 +1,6 @@
 from flask import Blueprint, current_app, jsonify, request
 
+from ..auth import check_key_environment
 from ..validation import parse_bulk_evaluation, parse_evaluation
 from . import json_body
 
@@ -12,9 +13,13 @@ def _service():
 
 @bp.get("")
 def evaluate():
-    return jsonify(_service().evaluate_flag(*parse_evaluation(request.args)))
+    flag_key, environment, tenant_id = parse_evaluation(request.args)
+    check_key_environment(environment)
+    return jsonify(_service().evaluate_flag(flag_key, environment, tenant_id))
 
 
 @bp.post("/bulk")
 def evaluate_bulk():
-    return jsonify(_service().evaluate_flags(*parse_bulk_evaluation(json_body())))
+    environment, tenant_id, flag_keys = parse_bulk_evaluation(json_body())
+    check_key_environment(environment)
+    return jsonify(_service().evaluate_flags(environment, tenant_id, flag_keys))

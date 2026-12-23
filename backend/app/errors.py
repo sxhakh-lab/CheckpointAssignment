@@ -28,6 +28,14 @@ class TenantLimitExceeded(ApiError):
     status, code = 400, "TENANT_LIMIT_EXCEEDED"
 
 
+class Unauthenticated(ApiError):
+    status, code = 401, "UNAUTHENTICATED"
+
+
+class Forbidden(ApiError):
+    status, code = 403, "FORBIDDEN"
+
+
 class FlagNotFound(ApiError):
     status, code = 404, "FLAG_NOT_FOUND"
 

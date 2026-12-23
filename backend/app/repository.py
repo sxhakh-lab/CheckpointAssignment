@@ -83,6 +83,7 @@ def _environment(item: dict) -> dict:
         "tenant_count": int(item["tenant_count"]),
         "version": int(item["version"]),
         "updated_at": item["updated_at"],
+        "updated_by": item.get("updated_by"),  # missing on items from before sign-in existed
     }
 
 
@@ -159,11 +160,12 @@ class Repository:
 
     @_translate_outages
     def create_flag(self, key: str, name: str, description: str, owner: str,
-                    environments: dict[str, tuple[str, list[str]]] | None = None) -> None:
+                    environments: dict[str, tuple[str, list[str]]] | None = None,
+                    actor: str = "system") -> None:
         """Create the flag's four items atomically. Environments default to OFF."""
         timestamp = now()
         common = {"PK": f"FLAG#{key}", "GSI1PK": INDEX_PK, "flag_key": key,
-                  "updated_at": timestamp, "version": 1}
+                  "updated_at": timestamp, "updated_by": actor, "version": 1}
         items = [{
             **common, "SK": "META", "GSI1SK": f"{key}#META", "entity": "FLAG",
             "name": name, "description": description, "owner": owner, "created_at": timestamp,
@@ -186,11 +188,12 @@ class Repository:
             raise FlagAlreadyExists()
 
     @_translate_outages
-    def update_metadata(self, key: str, expected_version: int, changes: dict[str, str]) -> None:
+    def update_metadata(self, key: str, expected_version: int, changes: dict[str, str],
+                        actor: str = "system") -> None:
         """Change name, description and/or owner."""
-        names = {"#version": "version", "#updated_at": "updated_at"}
-        values = {":one": 1, ":now": now(), ":expected": expected_version}
-        sets = ["#version = #version + :one", "#updated_at = :now"]
+        names = {"#version": "version", "#updated_at": "updated_at", "#updated_by": "updated_by"}
+        values = {":one": 1, ":now": now(), ":actor": actor, ":expected": expected_version}
+        sets = ["#version = #version + :one", "#updated_at = :now", "#updated_by = :actor"]
         for field, value in changes.items():
             sets.append(f"#{field} = :{field}")
             names[f"#{field}"] = field
@@ -234,7 +237,8 @@ class Repository:
                 meta = {
                     "key": key, "name": item["name"], "description": item["description"],
                     "owner": item["owner"], "created_at": item["created_at"],
-                    "updated_at": item["updated_at"], "version": int(item["version"]),
+                    "updated_at": item["updated_at"],
+                    "updated_by": item.get("updated_by"), "version": int(item["version"]),
                 }
             else:
                 environments[item["env"]] = _environment(item)
@@ -291,12 +295,13 @@ class Repository:
 
     @_translate_outages
     def update_environment(self, key: str, env: str, expected_version: int,
-                           status: str | None, tenants: list[str] | None) -> dict:
+                           status: str | None, tenants: list[str] | None,
+                           actor: str = "system") -> dict:
         """Change one state item. None keeps the stored status or tenant list."""
-        sets = ["#version = #version + :one", "#updated_at = :now"]
+        sets = ["#version = #version + :one", "#updated_at = :now", "#updated_by = :actor"]
         remove = ""
-        names = {"#version": "version", "#updated_at": "updated_at"}
-        values = {":one": 1, ":now": now(), ":expected": expected_version}
+        names = {"#version": "version", "#updated_at": "updated_at", "#updated_by": "updated_by"}
+        values = {":one": 1, ":now": now(), ":actor": actor, ":expected": expected_version}
         if status is not None:
             sets.append("#status = :status")
             names["#status"] = "status"
@@ -354,6 +359,39 @@ class Repository:
                 if "TransactionConflict" not in codes:
                     raise
         raise StorageUnavailable()
+
+    # --- API keys --------------------------------------------------------
+
+    @_translate_outages
+    def put_api_key(self, key_id: str, key_hash: str, app: str, env: str) -> None:
+        self.client.put_item(TableName=self.table, Item=_dump({
+            "PK": f"APIKEY#{key_id}", "SK": "META", "type": "SECRET",
+            "hash": key_hash, "app": app, "env": env, "created_at": now(),
+        }))
+
+    @_translate_outages
+    def get_api_key(self, key_id: str) -> dict | None:
+        result = self.client.get_item(
+            TableName=self.table, Key=_dump({"PK": f"APIKEY#{key_id}", "SK": "META"}), ConsistentRead=True)
+        if "Item" not in result:
+            return None
+        item = _load(result["Item"])
+        return {"id": key_id, "hash": item["hash"], "app": item["app"], "env": item["env"],
+                "revoked_at": item.get("revoked_at")}
+
+    @_translate_outages
+    def revoke_api_key(self, key_id: str) -> bool:
+        """Return False if the key doesn't exist."""
+        try:
+            self.client.update_item(
+                TableName=self.table, Key=_dump({"PK": f"APIKEY#{key_id}", "SK": "META"}),
+                UpdateExpression="SET revoked_at = :now", ConditionExpression="attribute_exists(PK)",
+                ExpressionAttributeValues=_dump({":now": now()}))
+            return True
+        except ClientError as error:
+            if _code(error) != "ConditionalCheckFailedException":
+                raise
+            return False
 
     def _query(self, **kwargs) -> list[dict]:
         pages = self.client.get_paginator("query").paginate(TableName=self.table, **kwargs)

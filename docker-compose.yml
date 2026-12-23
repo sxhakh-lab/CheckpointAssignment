@@ -1,4 +1,5 @@
-# There is no authentication yet: keep every port bound to 127.0.0.1.
+# Local development only: the default passwords and secrets below are public.
+# Keep every port bound to 127.0.0.1.
 services:
   app:
     build:
@@ -17,8 +18,31 @@ services:
       LOG_LEVEL: INFO
       EVAL_CACHE_TTL_SECONDS: "5"
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-6}
+      APP_URL: http://localhost:8080
+      SESSION_SECRET: ${SESSION_SECRET:-local-dev-only}
+      SESSION_COOKIE_SECURE: "false" # plain HTTP on localhost
+      OIDC_METADATA_URL: http://keycloak:8080/realms/feature-flags/.well-known/openid-configuration
+      OIDC_ISSUER: http://localhost:8180/realms/feature-flags
+      OIDC_CLIENT_ID: feature-flags
+      OIDC_CLIENT_SECRET: local-dev-only
     depends_on:
       - dynamodb
+      - keycloak
+
+  # Users and roles are in keycloak/realm.json, imported whenever the container is created.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: start-dev --import-realm
+    ports:
+      - "127.0.0.1:8180:8080"
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # The browser uses localhost:8180, while the app calls keycloak:8080 directly.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes:
+      - ./keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
 
   dynamodb:
     image: amazon/dynamodb-local:3.3.2
@@ -57,6 +81,7 @@ services:
     environment:
       BASE_URL: http://app:8080
       RATE: ${RATE:-1000}
+      API_KEY: ${API_KEY:-}
     volumes:
       - ./load-test:/scripts:ro
     depends_on:

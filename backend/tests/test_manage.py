@@ -6,6 +6,8 @@ import pytest
 from app.errors import FlagEnabledInProd, FlagNotFound
 from app.repository import Repository
 
+from conftest import sign_in
+
 FLAGS = "/api/v1/flags"
 STAGING = f"{FLAGS}/new-checkout/environments/staging"
 
@@ -97,7 +99,7 @@ def test_parallel_adds_lose_nothing(client):
     def add(i):
         # A 409 is allowed once the server's own retries run out.
         while True:
-            response = client.application.test_client().post(
+            response = sign_in(client.application, "developer").post(
                 f"{STAGING}/tenants", json={"tenant_ids": [f"t{i}"]})
             if response.status_code != 409:
                 return response.status_code

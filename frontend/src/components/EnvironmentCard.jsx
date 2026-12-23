@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { changeState, getFlag } from '../api.js'
 import { STATUS_LABELS } from '../environments.js'
+import { canSetState } from '../permissions.js'
+import { useUser } from '../user.js'
 import ConfirmProdChange from './ConfirmProdChange.jsx'
 import ErrorBanner from './ErrorBanner.jsx'
 import StateBadge from './StateBadge.jsx'
 import TenantEditor, { mergeTenants } from './TenantEditor.jsx'
 
 export default function EnvironmentCard({ flagKey, env, initial }) {
+  const user = useUser()
   const [saved, setSaved] = useState(initial)
   const [status, setStatus] = useState(initial.status)
   const [tenants, setTenants] = useState(initial.tenants)
@@ -17,6 +20,8 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
   const [error, setError] = useState(null)
 
   const draft = mergeTenants(tenants, tenantText)
+  const canChange = canSetState(user, env, 'OFF') // OFF is the least restricted state
+  const canSave = canSetState(user, env, status)
 
   function edit(setter) {
     return (value) => {
@@ -70,9 +75,9 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
 
       <label>
         State
-        <select value={status} onChange={(event) => edit(setStatus)(event.target.value)} disabled={busy}>
+        <select value={status} onChange={(event) => edit(setStatus)(event.target.value)} disabled={busy || !canChange}>
           {Object.entries(STATUS_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
+            <option key={value} value={value} disabled={!canSetState(user, env, value)}>
               {label}
             </option>
           ))}
@@ -84,7 +89,7 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
         onChange={edit(setTenants)}
         text={tenantText}
         onTextChange={edit(setTenantText)}
-        disabled={busy || status === 'ON'}
+        disabled={busy || status === 'ON' || !canSave}
       />
       {status === 'ON' && <p className="hint">On for all tenants, so the list is not used.</p>}
       {status === 'OFF' && draft.length > 0 && (
@@ -94,9 +99,15 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
         <p className="message warning">No tenants listed: the flag will be off for everyone.</p>
       )}
 
-      <button type="submit" className="primary" disabled={busy}>
-        {busy ? 'Working…' : 'Save'}
-      </button>
+      {canChange && !canSetState(user, env, 'ON') && (
+        <p className="hint">Only a manager can turn this on in {env}, or change it while it is on.</p>
+      )}
+      {canChange && (
+        <button type="submit" className="primary" disabled={busy || !canSave}>
+          {busy ? 'Working…' : 'Save'}
+        </button>
+      )}
+      {saved.updated_by && <p className="hint">Last changed by {saved.updated_by}</p>}
 
       {done && (
         <p className="message success" role="status">

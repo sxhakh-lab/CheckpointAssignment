@@ -26,13 +26,16 @@ export const options = {
 
 const pick = (values) => values[Math.floor(Math.random() * values.length)]
 
+export function setup() {
+  if (!__ENV.API_KEY) throw new Error('Set API_KEY to a key for prod. See the README.')
+}
+
 export default function () {
   const flag = pick(['new-checkout', 'dark-mode', 'beta-reports'])
-  const env = pick(['dev', 'staging', 'prod'])
   const tenant = pick(['acme', 'globex', 'initech'])
   const response = http.get(
-    `${__ENV.BASE_URL}/api/v1/evaluate?flag_key=${flag}&environment=${env}&tenant_id=${tenant}`,
-    { tags: { name: 'evaluate' } },
+    `${__ENV.BASE_URL}/api/v1/evaluate?flag_key=${flag}&environment=prod&tenant_id=${tenant}`,
+    { headers: { Authorization: `Bearer ${__ENV.API_KEY}` }, tags: { name: 'evaluate' } },
   )
   check(response, { 'status is 200': (r) => r.status === 200 })
 }
