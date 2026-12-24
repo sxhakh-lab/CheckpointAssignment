@@ -94,6 +94,48 @@ Three sample flags are created on the first start.
 3. In another browser, sign in as `product`. You can see the flag, but not change it.
 4. Ask the evaluation API about a flag, as an application would. See [Authentication](#authentication) for the key.
 
+### Run with HTTPS (optional)
+
+[Caddy](https://caddyserver.com) can serve the UI, the API and Keycloak over HTTPS, with a certificate from
+[mkcert](https://github.com/FiloSottile/mkcert) that this computer trusts. The setup above doesn't change.
+
+1. Once per computer, install mkcert and let the system trust its certificates. On Windows, open a new terminal after
+   installing, and accept the security prompt of the second command. On macOS, use `brew install mkcert`.
+
+   ```
+   winget install FiloSottile.mkcert
+   mkcert -install
+   ```
+
+2. Once per copy of the project, create the certificate in its root folder. Git ignores everything in `certs/`:
+
+   ```
+   mkcert -cert-file certs/localhost.pem -key-file certs/localhost-key.pem localhost
+   ```
+
+3. Start, or switch from HTTP. Ports 8443 and 8444 must be free too:
+
+   ```
+   docker compose -f docker-compose.yml -f docker-compose.https.yml up --build -d
+   ```
+
+4. Open https://localhost:8443 and sign in as usual. Keycloak is at https://localhost:8444.
+
+To go back to HTTP, run these. Flags and API keys are kept:
+
+```
+docker compose -f docker-compose.yml -f docker-compose.https.yml down
+docker compose up -d
+```
+
+- Switching resets Keycloak to the [test users](#sign-in).
+- In HTTPS mode, use the UI only at https://localhost:8443: changes made at http://localhost:8080 are refused.
+  Applications with an API key can use either address.
+- The session cookie is `Secure`, `HttpOnly` and `SameSite=Lax`. `Strict` could break signing in, because the browser
+  returns from Keycloak through a redirect.
+- `mkcert -install` creates a private key that can sign certificates this computer trusts. Never share the folder
+  that `mkcert -CAROOT` shows. `mkcert -uninstall` removes the trust.
+
 ### Browse the database
 
 [dynamodb-admin](https://github.com/aaronshaf/dynamodb-admin) is an optional web UI for the DynamoDB data. It is not
@@ -299,6 +341,9 @@ worker processes (default 6 in Compose).
 With the service running: `cd frontend && npm install && npm run dev`. API calls are proxied to port 8080.
 Sign in at http://localhost:8080 first; the development server shares that session.
 
+With the service in [HTTPS mode](#run-with-https-optional), use `npm run dev:https` and sign in at
+https://localhost:8443 first.
+
 Successful evaluations are logged only with `LOG_LEVEL=DEBUG`; errors are always logged.
 
 ```
@@ -306,6 +351,7 @@ backend/app/       routes (HTTP), services (rules), dal (all DynamoDB access:
                    repository.py runs the queries, entities.py is what they return)
 backend/tests/     pytest, against DynamoDB Local
 frontend/src/      React app and tests
+caddy/, certs/     local HTTPS proxy, and its certificate (not in Git)
 keycloak/          test realm with the three roles and users
 load-test/         k6 script
 ```
