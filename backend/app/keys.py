@@ -5,7 +5,7 @@ import sys
 from .catalog import Catalog
 from .config import Config
 from .errors import StorageUnavailable
-from .repository import Repository
+from .dal.repository import Repository
 from .services.api_keys import create_key
 from .validation import is_name
 

@@ -1,5 +1,6 @@
 import pytest
 
+from app.dal.entities import Settings
 from app.errors import TenantLimitExceeded, ValidationError
 from app.services.evaluation import evaluate
 from app.catalog import Catalog
@@ -8,7 +9,7 @@ from app.validation import clean_regions, clean_tenants, is_flag_key, parse_stat
 
 class _NothingAdded:
     def list_settings(self):
-        return {"environment": [], "region": []}
+        return Settings()
 
 
 BUILT_IN = Catalog(_NothingAdded())

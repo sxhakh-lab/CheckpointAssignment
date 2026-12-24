@@ -10,8 +10,8 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 
-from .config import Config
-from .errors import (
+from ..config import Config
+from ..errors import (
     EnvironmentNotFound,
     FlagAlreadyExists,
     FlagEnabledInProd,
@@ -20,7 +20,8 @@ from .errors import (
     SettingsChanged,
     VersionConflict,
 )
-from .validation import ENVIRONMENTS, REGIONS
+from ..validation import ENVIRONMENTS, REGIONS
+from .entities import ApiKey, AuditEntry, EnvironmentState, Flag, FlagSummary, Settings
 
 INDEX = "GSI1"
 INDEX_PK = "FLAGS"
@@ -86,24 +87,6 @@ def _translate_outages(method):
             raise StorageUnavailable() from error
 
     return wrapper
-
-
-def _untouched() -> dict:
-    """An environment that a flag was never changed in since it was added. It has no item yet."""
-    return {"status": "OFF", "tenants": [], "regions": [], "tenant_count": 0, "version": 1,
-            "updated_at": None, "updated_by": None}
-
-
-def _environment(item: dict) -> dict:
-    return {
-        "status": item["status"],
-        "tenants": sorted(item.get("tenants", ())),  # DynamoDB can't store an empty set
-        "regions": sorted(item.get("regions", ())),
-        "tenant_count": int(item["tenant_count"]),
-        "version": int(item["version"]),
-        "updated_at": item["updated_at"],
-        "updated_by": item.get("updated_by"),  # missing on items from before sign-in existed
-    }
 
 
 class Repository:
@@ -178,18 +161,13 @@ class Repository:
     # --- added environments and regions ----------------------------------
 
     @_translate_outages
-    def list_settings(self) -> dict[str, list[str]]:
-        """Added "environment" and "region" names in the order they were added,
-        and the built-in ones that were removed, under the names in REMOVED."""
+    def list_settings(self) -> Settings:
         items = self._query(
             ConsistentRead=True,
             KeyConditionExpression="PK = :pk",
             ExpressionAttributeValues=_dump({":pk": "SETTINGS"}),
         )
-        settings = {kind: [] for kind in (*BUILT_IN, *REMOVED.values())}
-        for item in sorted(items, key=lambda item: (item["created_at"], item["name"])):
-            settings[item["kind"]].append(item["name"])
-        return settings
+        return Settings.from_items(items)
 
     @_translate_outages
     def add_setting(self, kind: str, name: str, actor: str) -> bool:
@@ -268,11 +246,11 @@ class Repository:
     def _remove_region(self, key: str, env: str, region: str, actor: str) -> None:
         for attempt in range(ATTEMPTS):
             current = self.get_stored_environment(key, env)
-            if current is None or region not in current["regions"]:
+            if current is None or region not in current.regions:
                 return
-            remaining = [other for other in current["regions"] if other != region]
+            remaining = [other for other in current.regions if other != region]
             try:
-                self.update_environment(key, env, current["version"], None, None, remaining, actor)
+                self.update_environment(key, env, current.version, None, None, remaining, actor)
                 return
             except FlagNotFound:
                 return
@@ -358,8 +336,8 @@ class Repository:
         """Delete the flag's items atomically, only if prod is OFF."""
         pk = f"FLAG#{key}"
         settings = self.list_settings()
-        env_names = [*(env for env in ENVIRONMENTS if env not in settings["removed"]),
-                     *settings["environment"]]
+        env_names = [*(env for env in ENVIRONMENTS if env not in settings.removed_environments),
+                     *settings.environments]
         for attempt in range(ATTEMPTS):
             if attempt:
                 backoff(attempt)
@@ -400,74 +378,52 @@ class Repository:
         raise VersionConflict(int(meta["version"]), "flag")
 
     @_translate_outages
-    def get_flag(self, key: str) -> tuple[dict, dict[str, dict]] | None:
-        """Return (metadata, environments), or None if the flag doesn't exist."""
+    def get_flag(self, key: str) -> Flag | None:
+        """None if the flag doesn't exist."""
         items = self._query(
             ConsistentRead=True,
             KeyConditionExpression="PK = :pk",
             ExpressionAttributeValues=_dump({":pk": f"FLAG#{key}"}),
         )
-        meta, environments = None, {}
-        for item in items:
-            if item["SK"] == "META":
-                meta = {
-                    "key": key, "name": item["name"], "description": item["description"],
-                    "owner": item["owner"], "created_at": item["created_at"],
-                    "updated_at": item["updated_at"],
-                    "updated_by": item.get("updated_by"), "version": int(item["version"]),
-                }
-            else:
-                environments[item["env"]] = _environment(item)
-        return (meta, environments) if meta else None
+        return Flag.from_items(items)
 
     @_translate_outages
-    def list_flags(self) -> list[tuple[dict, dict[str, dict]]]:
-        """Return (metadata, environments) summaries, sorted by key."""
+    def list_flags(self) -> list[FlagSummary]:
+        """All flags, sorted by key."""
         items = self._query(
             IndexName=INDEX,
             KeyConditionExpression="GSI1PK = :pk",
             ExpressionAttributeValues=_dump({":pk": INDEX_PK}),
         )
-        metas, environments = {}, {}
-        for item in items:
-            key = item["flag_key"]
-            if item["entity"] == "FLAG":
-                metas[key] = {"key": key, "name": item["name"], "owner": item["owner"],
-                              "version": int(item["version"])}
-            else:
-                environments.setdefault(key, {})[item["env"]] = {
-                    "status": item["status"], "tenant_count": int(item["tenant_count"]),
-                    "version": int(item["version"]),
-                }
-        return [(metas[key], environments.get(key, {})) for key in sorted(metas)]
+        return FlagSummary.list_from_items(items)
 
-    def get_stored_environment(self, key: str, env: str) -> dict | None:
+    def get_stored_environment(self, key: str, env: str) -> EnvironmentState | None:
         result = self.client.get_item(
             TableName=self.table,
             Key=_dump({"PK": f"FLAG#{key}", "SK": f"ENV#{env}"}),
             ConsistentRead=True,
         )
-        return _environment(_load(result["Item"])) if "Item" in result else None
+        return EnvironmentState.from_item(_load(result["Item"])) if "Item" in result else None
 
     @_translate_outages
-    def get_environment(self, key: str, env: str) -> dict | None:
+    def get_environment(self, key: str, env: str) -> EnvironmentState | None:
         """Off if the flag has no item for the environment yet, None if there is no flag."""
         stored = self.get_stored_environment(key, env)
         if stored:
             return stored
         if self._batch_get([(key, "META")]):
-            return _untouched()
+            return EnvironmentState()
         return None
 
     @_translate_outages
-    def get_environments(self, env: str, keys: list[str]) -> dict[str, dict]:
+    def get_environments(self, env: str, keys: list[str]) -> dict[str, EnvironmentState]:
         """State of up to 100 distinct flags in one environment. Unknown flags are left out."""
-        found = {item["flag_key"]: _environment(item)
+        found = {item["flag_key"]: EnvironmentState.from_item(item)
                  for item in self._batch_get([(key, f"ENV#{env}") for key in keys])}
         missing = [key for key in keys if key not in found]
         if missing:
             metas = self._batch_get([(key, "META") for key in missing])
-            found.update({item["flag_key"]: _untouched() for item in metas})
+            found.update({item["flag_key"]: EnvironmentState() for item in metas})
         return found
 
     def _batch_get(self, keys: list[tuple[str, str]]) -> list[dict]:
@@ -490,7 +446,7 @@ class Repository:
     @_translate_outages
     def update_environment(self, key: str, env: str, expected_version: int,
                            status: str | None, tenants: list[str] | None,
-                           regions: list[str] | None = None, actor: str = "system") -> dict:
+                           regions: list[str] | None = None, actor: str = "system") -> EnvironmentState:
         """Change one state item. None keeps the stored status, tenants or regions."""
         if self.get_stored_environment(key, env) is None:
             self._add_state_item(key, env)
@@ -535,7 +491,7 @@ class Repository:
         checks = [self._not_deleted("region", region)
                   for region in sorted(set(regions or ()) - set(current.get("regions", ())))]
         self._versioned_update(current, "environment", expression, names, values, audit, checks)
-        return _environment(updated)
+        return EnvironmentState.from_item(updated)
 
     def _add_state_item(self, key: str, env: str) -> None:
         """Store the OFF state of an environment, if the flag has none yet."""
@@ -641,7 +597,7 @@ class Repository:
         return {"Put": {"TableName": self.table, "Item": _dump(entry)}}
 
     @_translate_outages
-    def list_audit(self, key: str, limit: int, before: str | None = None) -> list[dict]:
+    def list_audit(self, key: str, limit: int, before: str | None = None) -> list[AuditEntry]:
         """Up to `limit` entries, newest first, older than the entry with sort key `before`."""
         query = {
             "TableName": self.table,
@@ -656,7 +612,7 @@ class Repository:
         # A page also ends at 1 MB, so keep reading until there are enough.
         while len(entries) < limit:
             page = self.client.query(**query, Limit=limit - len(entries))
-            entries.extend(map(_load, page["Items"]))
+            entries.extend(AuditEntry.from_item(_load(item)) for item in page["Items"])
             if "LastEvaluatedKey" not in page:
                 break
             query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
@@ -672,14 +628,10 @@ class Repository:
         }))
 
     @_translate_outages
-    def get_api_key(self, key_id: str) -> dict | None:
+    def get_api_key(self, key_id: str) -> ApiKey | None:
         result = self.client.get_item(
             TableName=self.table, Key=_dump({"PK": f"APIKEY#{key_id}", "SK": "META"}), ConsistentRead=True)
-        if "Item" not in result:
-            return None
-        item = _load(result["Item"])
-        return {"id": key_id, "hash": item["hash"], "app": item["app"], "env": item["env"],
-                "revoked_at": item.get("revoked_at")}
+        return ApiKey.from_item(_load(result["Item"])) if "Item" in result else None
 
     @_translate_outages
     def revoke_api_key(self, key_id: str) -> bool:

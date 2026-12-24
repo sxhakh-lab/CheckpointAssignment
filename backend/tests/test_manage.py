@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from app.errors import FlagEnabledInProd, FlagNotFound
-from app.repository import Repository
+from app.dal.repository import Repository
 
 from conftest import sign_in
 

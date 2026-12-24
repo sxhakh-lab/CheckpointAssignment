@@ -8,8 +8,9 @@ import threading
 import time
 from collections.abc import Callable
 
+from ..dal.entities import ApiKey
+from ..dal.repository import Repository
 from ..errors import StorageUnavailable, Unauthenticated
-from ..repository import Repository
 
 log = logging.getLogger(__name__)
 
@@ -35,20 +36,20 @@ class ApiKeyService:
     def __init__(self, repository: Repository, clock: Callable[[], float] = time.monotonic):
         self.repository = repository
         self.clock = clock
-        self._cache: dict[str, tuple[dict, float]] = {}  # only keys that exist, so it stays small
+        self._cache: dict[str, tuple[ApiKey, float]] = {}  # only keys that exist, so it stays small
         self._lock = threading.Lock()
 
-    def authenticate(self, header: str) -> dict:
+    def authenticate(self, header: str) -> ApiKey:
         """Return the key's record for an Authorization header, or raise Unauthenticated."""
         scheme, _, token = header.partition(" ")
         match = _TOKEN.fullmatch(token.strip())
         if scheme.lower() == "bearer" and match:
             record = self._find(match[1])
-            if record and not record["revoked_at"] and hmac.compare_digest(record["hash"], _hash(match[2])):
+            if record and not record.revoked_at and hmac.compare_digest(record.hash, _hash(match[2])):
                 return record
         raise Unauthenticated("The API key is invalid or was revoked.")
 
-    def _find(self, key_id: str) -> dict | None:
+    def _find(self, key_id: str) -> ApiKey | None:
         now = self.clock()
         with self._lock:
             record, read_at = self._cache.get(key_id, (None, None))

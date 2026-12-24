@@ -3,6 +3,8 @@ import logging
 import time
 from collections.abc import Callable
 
+from .dal.entities import Settings
+from .dal.repository import Repository
 from .errors import (
     AlreadyExists,
     EnvironmentNotFound,
@@ -10,7 +12,6 @@ from .errors import (
     StorageUnavailable,
     ValidationError,
 )
-from .repository import Repository
 from .validation import ENVIRONMENTS, MAX_ENVIRONMENTS, MAX_REGIONS, REGIONS
 
 log = logging.getLogger(__name__)
@@ -26,19 +27,19 @@ class Catalog:
         self.repository = repository
         self.ttl = ttl
         self.clock = clock
-        self._last: tuple[dict[str, list[str]], float] | None = None
+        self._last: tuple[Settings, float] | None = None
         self._retry_at = 0.0
 
     def environments(self, cached: bool = False) -> tuple[str, ...]:
         """Built-in ones first, then the others in the order they were added."""
         settings = self._settings(cached)
-        removed = settings.get("removed", [])
-        return (*(env for env in ENVIRONMENTS if env not in removed), *settings["environment"])
+        return (*(env for env in ENVIRONMENTS if env not in settings.removed_environments),
+                *settings.environments)
 
     def regions(self, cached: bool = False) -> tuple[str, ...]:
         settings = self._settings(cached)
-        removed = settings.get("removed-region", [])
-        return tuple(sorted({*(region for region in REGIONS if region not in removed), *settings["region"]}))
+        return tuple(sorted({*(region for region in REGIONS if region not in settings.removed_regions),
+                              *settings.regions}))
 
     def has_environment(self, name, cached: bool = False) -> bool:
         return name in self.environments(cached)
@@ -74,7 +75,7 @@ class Catalog:
         else:
             self.repository.purge_region(name, actor)
 
-    def _settings(self, cached: bool) -> dict[str, list[str]]:
+    def _settings(self, cached: bool) -> Settings:
         now = self.clock()
         last = self._last
         if cached and last and (now - last[1] < self.ttl or now < self._retry_at):

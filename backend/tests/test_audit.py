@@ -115,8 +115,8 @@ def test_change_and_entry_succeed_or_fail_together(repository, monkeypatch):
     for change in changes:
         with pytest.raises((ClientError, StorageUnavailable)):
             change()
-    assert repository.get_environment("dark-mode", "prod")["status"] == "ON"
-    assert repository.get_flag("dark-mode")[0]["name"] == "Dark mode"
+    assert repository.get_environment("dark-mode", "prod").status == "ON"
+    assert repository.get_flag("dark-mode").name == "Dark mode"
     assert repository.get_flag("sso") is None
     assert repository.get_flag("new-checkout") is not None
 

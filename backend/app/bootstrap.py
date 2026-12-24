@@ -6,7 +6,7 @@ import time
 from .config import Config
 from .errors import FlagAlreadyExists, StorageUnavailable
 from .logs import configure_logging
-from .repository import Repository
+from .dal.repository import Repository
 
 log = logging.getLogger("app.bootstrap")
 

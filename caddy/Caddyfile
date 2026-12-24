@@ -1,0 +1,28 @@
+# Local HTTPS only, see docker-compose.https.yml. Not for production.
+{
+	admin off
+	# The certificate comes from mkcert, so Caddy must not get or create one.
+	auto_https off
+	servers {
+		protocols h1 h2
+	}
+}
+
+(local_tls) {
+	tls /certs/localhost.pem /certs/localhost-key.pem
+}
+
+# The service: UI, API and sign-in
+https://localhost:8443 {
+	import local_tls
+	reverse_proxy app:8080
+}
+
+# Keycloak
+https://localhost:8444 {
+	import local_tls
+	reverse_proxy keycloak:8080 {
+		# Browsers apply HSTS to every port of a host, so it would break http://localhost:8080.
+		header_down -Strict-Transport-Security
+	}
+}

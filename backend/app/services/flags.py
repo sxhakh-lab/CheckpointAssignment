@@ -1,10 +1,13 @@
 import logging
 from collections.abc import Callable
+from dataclasses import asdict, replace
+from typing import Any
 
 from ..catalog import Catalog
+from ..dal.entities import EnvironmentState, EnvironmentSummary
+from ..dal.repository import ATTEMPTS, Repository, backoff
 from ..errors import EnvironmentNotFound, FlagNotFound, ValidationError, VersionConflict
 from ..permissions import User
-from ..repository import ATTEMPTS, Repository, backoff
 from ..validation import (
     check_tenant_count,
     clean_tenant_id,
@@ -20,13 +23,8 @@ from ..validation import (
 
 log = logging.getLogger(__name__)
 
-# A flag has no item for an environment added after it, until it is first changed there.
-_MISSING_SUMMARY = {"status": "OFF", "tenant_count": 0, "version": 1}
-_MISSING_DETAILS = {"status": "OFF", "tenants": [], "regions": [], "tenant_count": 0, "version": 1,
-                    "updated_at": None, "updated_by": None}
 
-
-def _complete(environments: dict[str, dict], missing: dict, names: tuple[str, ...]) -> dict[str, dict]:
+def _complete(environments: dict[str, Any], missing: Any, names: tuple[str, ...]) -> dict[str, Any]:
     """The existing environments in display order, with those without an item shown as OFF."""
     return {env: environments.get(env, missing) for env in names}
 
@@ -50,12 +48,12 @@ class FlagService:
         search, limit, after = parse_listing(args)
         matches = [
             flag for flag in self.repository.list_flags()
-            if search in flag[0]["key"].lower() and (after is None or flag[0]["key"] > after)
+            if search in flag.key.lower() and (after is None or flag.key > after)
         ]
         names = self.catalog.environments()
         items = [
-            {**meta, "environments": _complete(environments, _MISSING_SUMMARY, names)}
-            for meta, environments in matches[:limit]
+            asdict(replace(flag, environments=_complete(flag.environments, EnvironmentSummary(), names)))
+            for flag in matches[:limit]
         ]
         more = len(matches) > limit
         return {"items": items, "next_cursor": encode_cursor(items[-1]["key"]) if more else None}
@@ -82,24 +80,15 @@ class FlagService:
         flag = self.repository.get_flag(key) if is_flag_key(key) else None
         if flag is None:
             raise FlagNotFound()
-        meta, environments = flag
-        return {**meta, "environments": _complete(environments, _MISSING_DETAILS, self.catalog.environments())}
+        environments = _complete(flag.environments, EnvironmentState(), self.catalog.environments())
+        return asdict(replace(flag, environments=environments))
 
     def get_history(self, key: str, args) -> dict:
         """Audit entries, newest first. They remain after the flag is deleted."""
         _check_path(key)
         limit, after = parse_history(args)
         entries = self.repository.list_audit(key, limit + 1, after)
-        items = [
-            {
-                "id": entry["SK"], "timestamp": entry["timestamp"], "actor": entry["actor"],
-                "action": entry["action"], "env": entry.get("env"),
-                "before": entry.get("before"), "after": entry.get("after"),
-                "tenants_added": entry.get("tenants_added", []),
-                "tenants_removed": entry.get("tenants_removed", []),
-            }
-            for entry in entries[:limit]
-        ]
+        items = [asdict(entry) for entry in entries[:limit]]
         more = len(entries) > limit
         return {"items": items, "next_cursor": encode_cursor(items[-1]["id"]) if more else None}
 
@@ -112,14 +101,14 @@ class FlagService:
             current = self.repository.get_environment(key, env)
             if current is None:
                 raise FlagNotFound()
-            if current["version"] != version:
-                raise VersionConflict(current["version"])
+            if current.version != version:
+                raise VersionConflict(current.version)
             # The update below requires the same version, so this status can't change before it.
-            resulting_status = current["status"]
+            resulting_status = current.status
         user.check_can_set(env, resulting_status)
         updated = self.repository.update_environment(
             key, env, version, status, tenants, regions, user.username)
-        return {"environment": env, **updated}
+        return {"environment": env, **asdict(updated)}
 
     def add_tenants(self, user: User, key: str, env: str, body) -> dict:
         self._check_environment_path(key, env)
@@ -142,16 +131,16 @@ class FlagService:
             current = self.repository.get_environment(key, env)
             if current is None:
                 raise FlagNotFound()
-            user.check_can_set(env, current["status"])
-            before = set(current["tenants"])
+            user.check_can_set(env, current.status)
+            before = set(current.tenants)
             after = change(before)
             if after == before:
-                return {"environment": env, **current}
+                return {"environment": env, **asdict(current)}
             check_tenant_count(len(after))
             try:
                 updated = self.repository.update_environment(
-                    key, env, current["version"], None, sorted(after), actor=user.username)
-                return {"environment": env, **updated}
+                    key, env, current.version, None, sorted(after), actor=user.username)
+                return {"environment": env, **asdict(updated)}
             except VersionConflict:
                 if attempt == ATTEMPTS - 1:
                     raise

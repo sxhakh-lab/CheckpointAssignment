@@ -31,13 +31,13 @@ def test_interrupted_seed_is_completed_without_overwriting(config, repository):
         TableName=config.table_name, Key={"PK": {"S": "SYSTEM"}, "SK": {"S": "SEED"}})
     bootstrap(config)
     assert repository.is_seeded()
-    assert repository.get_environment("dark-mode", "prod")["status"] == "OFF"
+    assert repository.get_environment("dark-mode", "prod").status == "OFF"
 
 
 def test_create_existing_flag(repository):
     with pytest.raises(FlagAlreadyExists):
         repository.create_flag("dark-mode", "Other", "", "")
-    assert repository.get_flag("dark-mode")[0]["name"] == "Dark mode"
+    assert repository.get_flag("dark-mode").name == "Dark mode"
 
 
 def test_update_never_creates_items(repository):
@@ -57,7 +57,7 @@ def test_parallel_updates_have_one_winner(repository):
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(update, range(8)))
     assert results.count("ok") == 1
-    assert repository.get_environment("dark-mode", "prod")["version"] == 2
+    assert repository.get_environment("dark-mode", "prod").version == 2
 
 
 def test_index_does_not_contain_tenants_or_regions(config, repository):
@@ -76,7 +76,7 @@ def test_empty_lists_are_removed_together(config, repository):
 
     assert sorted(stored()["regions"]["SS"]) == ["eu", "il"]
     state = repository.update_environment("new-checkout", "staging", 2, None, [], [])
-    assert (state["tenants"], state["regions"], state["tenant_count"]) == ([], [], 0)
+    assert (state.tenants, state.regions, state.tenant_count) == ((), (), 0)
     assert not {"tenants", "regions"} & stored().keys()
 
 
@@ -84,7 +84,7 @@ def test_list_follows_pagination(repository):
     # Long owner values push the index query over DynamoDB's 1 MB page size.
     for i in range(12):
         repository.create_flag(f"big-{i:02}", "Big", "", "x" * 100_000)
-    keys = [meta["key"] for meta, _ in repository.list_flags()]
+    keys = [flag.key for flag in repository.list_flags()]
     assert len(keys) == 15
     assert keys == sorted(keys)
 

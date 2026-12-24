@@ -9,7 +9,7 @@ from .config import Config
 from .errors import register_error_handlers
 from .evaluation_cache import EvaluationCache
 from .logs import configure_logging, register_request_logging
-from .repository import Repository
+from .dal.repository import Repository
 from .routes import evaluate, flags, settings
 from .services.api_keys import ApiKeyService
 from .services.evaluation import EvaluationService

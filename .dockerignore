@@ -1,6 +1,7 @@
 .git
 .idea
 .env
+certs
 **/node_modules
 **/dist
 **/__pycache__

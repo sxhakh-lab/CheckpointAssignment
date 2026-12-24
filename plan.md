@@ -53,7 +53,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 
 - The table and index already support listing, creating, deleting and per-environment changes.
 - Every response shape is final. For example, `GET /flags` already returns `next_cursor`, which is always `null` for now.
-- All DynamoDB access is in one repository module, so caching and auditing are added in one place.
+- All DynamoDB access is in one repository module (`dal/repository.py`), so caching and auditing are added in one place.
 
 ## 2. Assumptions and scope
 
@@ -327,14 +327,16 @@ Callers must name the flags they want. This keeps the request bounded and avoids
 | Field | Rule |
 |---|---|
 | `key` | `^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$`, 1 to 64 characters, case-sensitive, immutable |
-| `name` | Required, 1 to 100 characters after trimming |
+| `name` | Required, 1 to 100 characters after trimming, at least one of them visible |
 | `description` | Up to 500 characters |
 | `owner` | Up to 100 characters |
+| `name`, `description`, `owner` | No control, text-direction or invalid characters; `description` may have line breaks and tabs |
 | Tenant ID | `^[A-Za-z0-9._:-]{1,64}$`, trimmed, duplicates removed |
 | Tenant list | Up to 1,000 per flag and environment |
 | `regions`, `region` | `eu`, `il` or `us`, lowercase; duplicates in `regions` removed |
 | `version` | Positive integer |
 | Request body | Up to 256 KB, unknown fields rejected |
+| Query parameters | Unknown and repeated ones rejected |
 
 ### Error format
 
@@ -461,7 +463,7 @@ Run them with `docker compose --profile test run --rm --build tests`.
 │   │   ├── bootstrap.py    # python -m app.bootstrap
 │   │   ├── routes/         # flags.py, evaluate.py
 │   │   ├── services/       # flags.py, evaluation.py
-│   │   └── repository.py   # the only boto3 user
+│   │   └── dal/            # repository.py (the only boto3 user), entities.py (what it returns)
 │   └── tests/
 └── frontend/
     ├── package.json
@@ -509,8 +511,8 @@ Bootstrap runs before gunicorn starts, so workers don't race to create the table
 | `CREATE_TABLE` | `true` | `false` on AWS |
 | `SEED_DATA` | `true` | `false` outside development |
 | `LOG_LEVEL` | `INFO` | |
-| `EVAL_CACHE_TTL_SECONDS` | `5` | M4; `0` disables the cache |
-| `SESSION_SECRET`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | from `.env` | M5; never committed |
+| `EVAL_CACHE_TTL_SECONDS` | `5` | M4; 0 to 10, `0` disables the cache |
+| `SESSION_SECRET`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | from `.env` | M5; never committed. `SESSION_SECRET` needs 32 characters unless `APP_URL` is on localhost |
 
 ### Persistence and seeding
 

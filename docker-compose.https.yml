@@ -1,0 +1,27 @@
+# Local HTTPS, on top of docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up --build -d
+# Needs a mkcert certificate in certs/, see README.md. Local development only, not for production.
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    ports:
+      - "127.0.0.1:8443:8443" # the service
+      - "127.0.0.1:8444:8444" # Keycloak
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+    depends_on:
+      - app
+      - keycloak
+
+  app:
+    environment:
+      APP_URL: https://localhost:8443
+      SESSION_COOKIE_SECURE: "true"
+      # The name in the tokens. The app still reaches Keycloak at keycloak:8080, inside Docker.
+      OIDC_ISSUER: https://localhost:8444/realms/feature-flags
+
+  keycloak:
+    environment:
+      KC_HOSTNAME: https://localhost:8444
+      KC_PROXY_HEADERS: xforwarded # Caddy tells Keycloak that the browser used HTTPS

@@ -1,5 +1,6 @@
 import pytest
 
+from app.dal.entities import EnvironmentState
 from app.errors import StorageUnavailable
 from app.evaluation_cache import EvaluationCache
 
@@ -16,7 +17,7 @@ class FakeRepository:
         self.reads += 1
         if self.down:
             raise StorageUnavailable()
-        result = {key: {"status": self.flags[key], "tenants": [], "regions": self.regions}
+        result = {key: EnvironmentState(status=self.flags[key], regions=tuple(self.regions))
                   for key in keys if key in self.flags}
         self.during_read()
         return result
