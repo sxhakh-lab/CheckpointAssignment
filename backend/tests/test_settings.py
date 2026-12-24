@@ -146,7 +146,7 @@ def test_deleting_an_environment_removes_its_state_and_keys(client, config, repo
     # Added again, it starts from nothing.
     add(client, "environment", "qa")
     assert client.get(FLAG).json["environments"]["qa"]["status"] == "OFF"
-    assert repository.get_api_key(token.split("_")[1])["revoked_at"]
+    assert repository.get_api_key(token.split("_")[1]).revoked_at
 
 
 def test_unknown_environment_cannot_be_deleted(client):

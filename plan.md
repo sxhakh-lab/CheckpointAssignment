@@ -53,7 +53,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 
 - The table and index already support listing, creating, deleting and per-environment changes.
 - Every response shape is final. For example, `GET /flags` already returns `next_cursor`, which is always `null` for now.
-- All DynamoDB access is in one repository module, so caching and auditing are added in one place.
+- All DynamoDB access is in one repository module (`dal/repository.py`), so caching and auditing are added in one place.
 
 ## 2. Assumptions and scope
 
@@ -461,7 +461,7 @@ Run them with `docker compose --profile test run --rm --build tests`.
 │   │   ├── bootstrap.py    # python -m app.bootstrap
 │   │   ├── routes/         # flags.py, evaluate.py
 │   │   ├── services/       # flags.py, evaluation.py
-│   │   └── repository.py   # the only boto3 user
+│   │   └── dal/            # repository.py (the only boto3 user), entities.py (what it returns)
 │   └── tests/
 └── frontend/
     ├── package.json

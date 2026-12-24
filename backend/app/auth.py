@@ -71,8 +71,8 @@ def _authenticate() -> None:
 def check_key_environment(env: str) -> None:
     """An API key may only read its own environment. Signed-in users may read all."""
     key = g.get("api_key")
-    if key and key["env"] != env:
-        raise Forbidden(f"This API key is for {key['env']} only.")
+    if key and key.env != env:
+        raise Forbidden(f"This API key is for {key.env} only.")
 
 
 @bp.get("/api/v1/me")

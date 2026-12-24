@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .errors import StorageUnavailable
-from .repository import Repository
+from .dal.repository import Repository
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ class EvaluationCache:
         else:
             items = self.repository.get_environments(env, keys)
         states = {
-            key: State(items[key]["status"], frozenset(items[key]["tenants"]), frozenset(items[key]["regions"]))
+            key: State(items[key].status, frozenset(items[key].tenants), frozenset(items[key].regions))
             if key in items else None
             for key in keys
         }

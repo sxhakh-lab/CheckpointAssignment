@@ -301,7 +301,8 @@ Sign in at http://localhost:8080 first; the development server shares that sessi
 Successful evaluations are logged only with `LOG_LEVEL=DEBUG`; errors are always logged.
 
 ```
-backend/app/       routes (HTTP), services (rules), repository.py (all DynamoDB access)
+backend/app/       routes (HTTP), services (rules), dal (all DynamoDB access:
+                   repository.py runs the queries, entities.py is what they return)
 backend/tests/     pytest, against DynamoDB Local
 frontend/src/      React app and tests
 keycloak/          test realm with the three roles and users
