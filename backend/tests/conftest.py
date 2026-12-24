@@ -6,7 +6,7 @@ import pytest
 from app import create_app
 from app.bootstrap import bootstrap
 from app.config import Config
-from app.repository import Repository
+from app.dal.repository import Repository
 
 APP_URL = "http://localhost:8080"
 
