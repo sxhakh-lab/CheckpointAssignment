@@ -27,7 +27,8 @@ Developers and product managers use the web UI; applications ask the evaluation 
 
 - Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine with Compose) and start
   it. Nothing else is needed: Python, Node and the databases all run in containers.
-- Ports 8080 (service), 8180 (Keycloak) and 8001 (DynamoDB) must be free.
+- Ports 8080 (service), 8180 (Keycloak) and 8001 (DynamoDB) must be free. The optional
+  [database UI](#browse-the-database) also needs 8025.
 
 ### Start
 
@@ -67,7 +68,7 @@ Either one also resets Keycloak to the test users below.
 |---|---|
 | "The sign-in service is not ready yet" | Keycloak is still starting. Wait a minute or two; the page retries. |
 | "Sign-in failed" | Use `localhost`, not `127.0.0.1`, in the address. |
-| "port is already allocated" | Stop the other program using the port. For 8001 only, you can set `DYNAMODB_HOST_PORT` to another port. |
+| "port is already allocated" | Stop the other program using the port. You can move 8001 with `DYNAMODB_HOST_PORT` and 8025 with `DYNAMODB_ADMIN_HOST_PORT`. |
 | `curl` returns 401 | The evaluation API needs an [API key](#authentication). |
 | Anything else | Look at the logs: `docker compose logs app` or `docker compose logs keycloak` |
 
@@ -91,6 +92,24 @@ Three sample flags are created on the first start.
 2. In a private window, sign in as `manager` and turn the same flag on in prod.
 3. In another browser, sign in as `product`. You can see the flag, but not change it.
 4. Ask the evaluation API about a flag, as an application would. See [Authentication](#authentication) for the key.
+
+### Browse the database
+
+[dynamodb-admin](https://github.com/aaronshaf/dynamodb-admin) is an optional web UI for the DynamoDB data. It is not
+started by `docker compose up`. To start it:
+
+```
+docker compose --profile tools up -d dynamodb-admin
+```
+
+Open http://localhost:8025 and choose the `feature_flags` table.
+
+> **Look, but be careful with changes.** Manual edits bypass validation, version checks and permissions: they can break
+> a flag, silently overwrite someone's change, or turn a flag on in prod without a manager. Use the service's own UI or
+> API to change flags. This tool has no sign-in, so it is for local development only and must never be deployed.
+
+To stop it, run `docker compose --profile tools stop dynamodb-admin`. While it is running, use
+`docker compose --profile tools down` to stop everything, because a plain `docker compose down` leaves it running.
 
 ## Roles
 
