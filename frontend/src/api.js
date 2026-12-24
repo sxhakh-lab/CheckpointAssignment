@@ -41,6 +41,15 @@ const flagPath = (key) => `/flags/${encodeURIComponent(key)}`
 
 export const getMe = () => request('/me')
 
+export const getSettings = () => request('/settings')
+
+/** `kind` is 'environments' or 'regions'. Returns the new settings. */
+export const addSetting = (kind, name) => send('POST', `/settings/${kind}`, { name })
+
+/** `kind` is 'environments' or 'regions'. Returns the new settings. */
+export const deleteSetting = (kind, name) =>
+  request(`/settings/${kind}/${encodeURIComponent(name)}`, { method: 'DELETE' })
+
 export function goToSignIn() {
   const next = window.location.pathname
   window.location.assign(`/auth/login?next=${encodeURIComponent(next)}`)

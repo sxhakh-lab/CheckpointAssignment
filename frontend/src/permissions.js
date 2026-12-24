@@ -3,9 +3,10 @@
 
 export const canEditFlags = (user) => user.roles.includes('developer')
 
+export const canAddSettings = (user) => user.roles.includes('manager')
+
 /** May the user leave `env` in this status? Changing the tenant list counts too. */
 export function canSetState(user, env, status) {
-  if (env !== 'prod') return user.roles.includes('developer')
   if (user.roles.includes('manager')) return true
-  return user.roles.includes('developer') && status === 'OFF'
+  return user.roles.includes('developer') && (env !== 'prod' || status === 'OFF')
 }

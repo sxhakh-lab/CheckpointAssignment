@@ -6,8 +6,8 @@ import EnvironmentCard from '../components/EnvironmentCard.jsx'
 import ErrorBanner from '../components/ErrorBanner.jsx'
 import FlagForm from '../components/FlagForm.jsx'
 import FlagHistory from '../components/FlagHistory.jsx'
-import { ENVIRONMENTS } from '../environments.js'
 import { canEditFlags } from '../permissions.js'
+import { useSettings } from '../settings.js'
 import { useUser } from '../user.js'
 
 export default function FlagPage() {
@@ -17,6 +17,7 @@ export default function FlagPage() {
 
 function FlagDetails({ flagKey }) {
   const user = useUser()
+  const { environments } = useSettings()
   const [flag, setFlag] = useState(null)
   const [error, setError] = useState(null)
   const [editing, setEditing] = useState(false)
@@ -80,7 +81,7 @@ function FlagDetails({ flagKey }) {
         </header>
       )}
       <div className="cards">
-        {ENVIRONMENTS.map((env) => (
+        {environments.filter((env) => flag.environments[env]).map((env) => (
           <EnvironmentCard key={env} flagKey={flagKey} env={env} initial={flag.environments[env]} />
         ))}
       </div>

@@ -15,6 +15,7 @@ Developers and product managers use the web UI; applications ask the evaluation 
 |---|---|
 | View, search, create, edit and delete flags; change state per environment | Done |
 | Tenant and region targeting | Done |
+| Managers adding environments and regions, and deleting any of them | Done |
 | Evaluation API, single and bulk, with an in-process cache | Done |
 | Redis cache, in the service and in applications | Planned, see [Caching](#caching) |
 | Sign-in with roles, and API keys for backend services | Done |
@@ -78,7 +79,7 @@ Open http://localhost:8080 (not `127.0.0.1`, which breaks sign-in) and use one o
 
 | Username | Password | Role | Can do |
 |---|---|---|---|
-| `manager` | `manager` | `manager` | View flags, and turn them on or off in prod |
+| `manager` | `manager` | `manager` | Change flags in every environment, including turning them on in prod; manage environments and regions |
 | `developer` | `developer` | `developer` | Create, edit and delete flags, change dev and staging, turn prod off |
 | `product` | `product` | `product_user` | View flags only |
 
@@ -116,8 +117,9 @@ To stop it, run `docker compose --profile tools stop dynamodb-admin`. While it i
 | | `manager` | `developer` | `product_user` |
 |---|---|---|---|
 | View flags | Yes | Yes | Yes |
+| Add and delete environments and regions | Yes | No | No |
 | Create, edit and delete flags | No | Yes | No |
-| Change dev and staging | No | Yes | No |
+| Change dev, staging and added environments | Yes | Yes | No |
 | Turn a flag on in prod, for everyone or targeted | Yes | No | No |
 | Turn a flag off in prod | Yes | Yes | No |
 
@@ -136,10 +138,28 @@ change permanent. A role change applies at the next sign-in; sessions last one h
 | `ON` | All tenants in all regions |
 | `TARGETED` | The tenants in `tenants`, and everyone in the regions in `regions` |
 
-The regions are `eu`, `il` and `us`. Matching either list is enough: a flag targeted at `acme` and `eu` is on for `acme`
+The built-in regions are `eu`, `il` and `us`. Matching either list is enough: a flag targeted at `acme` and `eu` is on for `acme`
 everywhere, and for every tenant in `eu`. If both lists are empty, the flag is off for everyone.
 
 Both lists are kept when the state is `OFF` or `ON`, but only used with `TARGETED`.
+
+## Environments and regions
+
+`dev`, `staging` and `prod`, and the regions `eu`, `il` and `us`, are built in. A manager can add more under
+"Environments and regions" in the UI, up to 10 environments and 20 regions. Nothing can be renamed. Any environment can be deleted,
+including `dev`, `staging` and `prod`, which also deletes every flag's state there and revokes its API keys. Adding the
+same name again starts from nothing.
+
+Any region can be deleted too, including `eu`, `il` and `us`. It is removed from every flag, so a flag targeted only at
+that region turns off, also in prod. Evaluation requests that still send it get 400, so update applications first.
+
+> **Only `prod` is protected.** If it is deleted, no change needs a manager until a `prod` environment is added again.
+
+- Existing flags are off in a new environment.
+- A new environment follows the rules of dev and staging: developers and managers change flags in it. Only prod is
+  protected.
+- Evaluation may take a few seconds to accept a new name.
+- A page that was already open shows a new environment after a reload.
 
 ## API
 
@@ -156,6 +176,10 @@ Base path: `/api/v1`
 | `DELETE /flags/{key}` | Delete a flag; it must be off in prod |
 | `PATCH /flags/{key}/environments/{env}` | Change the state, the tenants and/or the regions |
 | `GET /flags/{key}/history` | Audit log of the flag, newest first; kept after deletion |
+| `GET /settings` | The environments and regions that exist |
+| `POST /settings/environments`, `POST /settings/regions` | Add one (`{"name": "qa"}`); managers only |
+| `DELETE /settings/environments/{name}` | Delete an environment; managers only |
+| `DELETE /settings/regions/{name}` | Delete a region; managers only |
 | `POST /flags/{key}/environments/{env}/tenants` | Add tenants |
 | `DELETE /flags/{key}/environments/{env}/tenants/{tenant_id}` | Remove a tenant |
 
@@ -165,7 +189,7 @@ Base path: `/api/v1`
 
 Every change to a flag writes an entry in the same DynamoDB transaction, so there is no change without an entry and
 no entry without a change. This includes creating and deleting a flag. An entry has the `actor`, `action`
-(`FLAG_CREATED`, `FLAG_UPDATED`, `STATE_CHANGED` or `FLAG_DELETED`), `env`, `before` and `after`. For tenant lists
+(`FLAG_CREATED`, `FLAG_UPDATED`, `STATE_CHANGED`, `ENVIRONMENT_DELETED` or `FLAG_DELETED`), `env`, `before` and `after`. For tenant lists
 only the IDs in `tenants_added` and `tenants_removed` are stored. API key creation and revocation are not logged.
 
 `GET /flags/{key}/history?limit=20&cursor=` returns `items` and `next_cursor`. Anyone who can view flags can read it.

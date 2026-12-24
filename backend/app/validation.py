@@ -5,9 +5,13 @@ import re
 
 from .errors import TenantLimitExceeded, ValidationError
 
+# Built in. A manager can add more of both, and delete any of them, see catalog.py.
 ENVIRONMENTS = ("dev", "staging", "prod")
 STATUSES = ("OFF", "ON", "TARGETED")
-REGIONS = ("eu", "il", "us")  # mirrored in frontend/src/environments.js
+REGIONS = ("eu", "il", "us")
+MAX_ENVIRONMENTS = 10  # creating or deleting a flag writes all of them in one transaction
+MAX_REGIONS = 20
+MAX_NAME_LENGTH = 20  # of an environment or a region
 MAX_TENANTS = 1000
 MAX_KEY_LENGTH = 64
 MAX_TENANTS_PER_ADD = 100
@@ -19,12 +23,17 @@ DEFAULT_HISTORY_SIZE = 20
 RESERVED_KEYS = {"new"}  # /flags/new is the create page in the UI
 MAX_VERSION = 10**15  # keeps the number within what DynamoDB can store
 
-_KEY = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+_KEY = re.compile(r"[A-Za-z0-9]+(-[A-Za-z0-9]+)*")  # flag keys, case-sensitive
+_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")  # environments, regions and applications
 _TENANT = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 
 
 def is_flag_key(value) -> bool:
     return isinstance(value, str) and len(value) <= MAX_KEY_LENGTH and _KEY.fullmatch(value) is not None
+
+
+def is_name(value) -> bool:
+    return isinstance(value, str) and len(value) <= MAX_KEY_LENGTH and _NAME.fullmatch(value) is not None
 
 
 def clean_tenant_id(value) -> str | None:
@@ -59,19 +68,19 @@ def check_tenant_count(count: int) -> None:
         )
 
 
-def clean_regions(value) -> list[str]:
-    if not isinstance(value, list) or not all(isinstance(item, str) and item in REGIONS for item in value):
-        raise ValidationError({"regions": f"Must be a list containing only {', '.join(REGIONS)}."})
+def clean_regions(value, catalog) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and catalog.has_region(item) for item in value):
+        raise ValidationError({"regions": f"Must be a list containing only {', '.join(catalog.regions())}."})
     return sorted(set(value))
 
 
-def _check_region(source, problems: dict) -> str | None:
+def _check_region(source, problems: dict, catalog) -> str | None:
     """The optional `region` of an evaluation, or None if it wasn't sent."""
     if "region" not in source:
         return None
     region = source["region"]
-    if region not in REGIONS:
-        problems["region"] = f"Must be one of {', '.join(REGIONS)}."
+    if not (isinstance(region, str) and catalog.has_region(region, cached=True)):
+        problems["region"] = f"Must be one of {', '.join(catalog.regions(cached=True))}."
     return region
 
 
@@ -90,7 +99,20 @@ def _check_version(body: dict, problems: dict) -> int:
     return version
 
 
-def parse_state_change(body) -> tuple[int, str | None, list[str] | None, list[str] | None]:
+def parse_new_name(body) -> str:
+    """The name of a new environment or region."""
+    problems = _check_fields(body, {"name"})
+    name = body.get("name")
+    if not is_name(name) or len(name) > MAX_NAME_LENGTH:
+        problems["name"] = (
+            f"Required. Use 1 to {MAX_NAME_LENGTH} lowercase letters and digits, separated by single hyphens."
+        )
+    if problems:
+        raise ValidationError(problems)
+    return name
+
+
+def parse_state_change(body, catalog) -> tuple[int, str | None, list[str] | None, list[str] | None]:
     """Return (version, status, tenants, regions); None means "keep the stored value"."""
     problems = _check_fields(body, {"version", "status", "tenants", "regions"})
     version = _check_version(body, problems)
@@ -102,11 +124,11 @@ def parse_state_change(body) -> tuple[int, str | None, list[str] | None, list[st
         raise ValidationError(problems)
 
     tenants = clean_tenants(body["tenants"]) if "tenants" in body else None
-    regions = clean_regions(body["regions"]) if "regions" in body else None
+    regions = clean_regions(body["regions"], catalog) if "regions" in body else None
     return version, body.get("status"), tenants, regions
 
 
-def parse_evaluation(args) -> tuple[str, str, str, str | None]:
+def parse_evaluation(args, catalog) -> tuple[str, str, str, str | None]:
     """Return (flag_key, environment, tenant_id, region) from query parameters."""
     problems = {}
     flag_key = args.get("flag_key")
@@ -114,11 +136,11 @@ def parse_evaluation(args) -> tuple[str, str, str, str | None]:
     tenant_id = clean_tenant_id(args.get("tenant_id"))
     if not is_flag_key(flag_key):
         problems["flag_key"] = "Required. Must be a valid flag key."
-    if environment not in ENVIRONMENTS:
-        problems["environment"] = f"Required. Must be one of {', '.join(ENVIRONMENTS)}."
+    if not catalog.has_environment(environment, cached=True):
+        problems["environment"] = f"Required. Must be one of {', '.join(catalog.environments(cached=True))}."
     if tenant_id is None:
         problems["tenant_id"] = "Required. Must be a valid tenant ID."
-    region = _check_region(args, problems)
+    region = _check_region(args, problems, catalog)
     if problems:
         raise ValidationError(problems)
     return flag_key, environment, tenant_id, region
@@ -146,9 +168,9 @@ def parse_new_flag(body) -> dict[str, str]:
     key = body.get("key")
     if not is_flag_key(key):
         problems["key"] = (
-            f"Required. Use 1 to {MAX_KEY_LENGTH} lowercase letters and digits, separated by single hyphens."
+            f"Required. Use 1 to {MAX_KEY_LENGTH} letters and digits, separated by single hyphens."
         )
-    elif key in RESERVED_KEYS:
+    elif key.lower() in RESERVED_KEYS:  # the UI's routes ignore case
         problems["key"] = "This key is reserved."
     if "name" not in body:
         problems["name"] = "Required."
@@ -182,18 +204,18 @@ def parse_added_tenants(body) -> list[str]:
     return clean_tenants(ids, field="tenant_ids")
 
 
-def parse_bulk_evaluation(body) -> tuple[str, str, list[str], str | None]:
+def parse_bulk_evaluation(body, catalog) -> tuple[str, str, list[str], str | None]:
     """Return (environment, tenant_id, flag_keys without duplicates, region)."""
     problems = _check_fields(body, {"environment", "tenant_id", "flag_keys", "region"})
     environment, keys = body.get("environment"), body.get("flag_keys")
     tenant_id = clean_tenant_id(body.get("tenant_id"))
-    if environment not in ENVIRONMENTS:
-        problems["environment"] = f"Required. Must be one of {', '.join(ENVIRONMENTS)}."
+    if not catalog.has_environment(environment, cached=True):
+        problems["environment"] = f"Required. Must be one of {', '.join(catalog.environments(cached=True))}."
     if tenant_id is None:
         problems["tenant_id"] = "Required. Must be a valid tenant ID."
     if not isinstance(keys, list) or not 1 <= len(keys) <= MAX_BULK_FLAGS or not all(map(is_flag_key, keys)):
         problems["flag_keys"] = f"Required. Must be a list of 1 to {MAX_BULK_FLAGS} valid flag keys."
-    region = _check_region(body, problems)
+    region = _check_region(body, problems, catalog)
     if problems:
         raise ValidationError(problems)
     return environment, tenant_id, list(dict.fromkeys(keys)), region

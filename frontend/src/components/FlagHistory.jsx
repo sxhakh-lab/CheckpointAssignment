@@ -8,6 +8,7 @@ const ACTIONS = {
   FLAG_UPDATED: 'Edited the details',
   FLAG_DELETED: 'Deleted the flag',
   STATE_CHANGED: 'Changed',
+  ENVIRONMENT_DELETED: 'Deleted the environment',
 }
 
 const list = (items) => items?.join(', ') || 'none'
@@ -23,6 +24,10 @@ function describe({ action, before, after, tenants_added: added, tenants_removed
       lines.push(`Regions: ${list(before.regions)} → ${list(after.regions)}`)
     }
     if (added.length) lines.push(`Tenants added: ${list(added)}`)
+    if (removed.length) lines.push(`Tenants removed: ${list(removed)}`)
+  } else if (action === 'ENVIRONMENT_DELETED') {
+    lines.push(`State was: ${STATUS_LABELS[before.status]}`)
+    if (before.regions.length) lines.push(`Regions were: ${list(before.regions)}`)
     if (removed.length) lines.push(`Tenants removed: ${list(removed)}`)
   } else if (action === 'FLAG_UPDATED') {
     for (const field of Object.keys(after)) {

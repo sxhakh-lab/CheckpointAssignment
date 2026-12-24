@@ -2,7 +2,16 @@ import pytest
 
 from app.errors import TenantLimitExceeded, ValidationError
 from app.services.evaluation import evaluate
+from app.catalog import Catalog
 from app.validation import clean_regions, clean_tenants, is_flag_key, parse_state_change
+
+
+class _NothingAdded:
+    def list_settings(self):
+        return {"environment": [], "region": []}
+
+
+BUILT_IN = Catalog(_NothingAdded())
 
 
 @pytest.mark.parametrize("status, tenants, expected", [
@@ -35,7 +44,7 @@ def test_evaluate_with_region(status, tenants, regions, region, expected):
 
 @pytest.mark.parametrize("key, valid", [
     ("a", True), ("new-checkout", True), ("a" * 64, True),
-    ("", False), ("a" * 65, False), ("New", False), ("a--b", False),
+    ("", False), ("a" * 65, False), ("New", True), ("New-Search", True), ("a--b", False),
     ("-a", False), ("a-", False), ("a_b", False), ("a\n", False), (None, False),
 ])
 def test_flag_key(key, valid):
@@ -53,14 +62,14 @@ def test_invalid_tenants(tenants):
 
 
 def test_regions_are_sorted_and_deduplicated():
-    assert clean_regions(["us", "eu", "us"]) == ["eu", "us"]
-    assert clean_regions([]) == []
+    assert clean_regions(["us", "eu", "us"], BUILT_IN) == ["eu", "us"]
+    assert clean_regions([], BUILT_IN) == []
 
 
 @pytest.mark.parametrize("regions", ["eu", None, {"eu": 1}, ["mars"], ["EU"], [" eu"], [""], [1], [None], [["eu"]]])
 def test_invalid_regions(regions):
     with pytest.raises(ValidationError) as error:
-        clean_regions(regions)
+        clean_regions(regions, BUILT_IN)
     assert set(error.value.details) == {"regions"}
 
 
@@ -89,11 +98,11 @@ def test_tenant_limit():
 ])
 def test_invalid_state_change(body, field):
     with pytest.raises(ValidationError) as error:
-        parse_state_change(body)
+        parse_state_change(body, BUILT_IN)
     assert field in error.value.details
 
 
 def test_state_change_keeps_omitted_fields_as_none():
-    assert parse_state_change({"version": 2, "status": "OFF"}) == (2, "OFF", None, None)
-    assert parse_state_change({"version": 2, "tenants": []}) == (2, None, [], None)
-    assert parse_state_change({"version": 2, "regions": ["eu"]}) == (2, None, None, ["eu"])
+    assert parse_state_change({"version": 2, "status": "OFF"}, BUILT_IN) == (2, "OFF", None, None)
+    assert parse_state_change({"version": 2, "tenants": []}, BUILT_IN) == (2, None, [], None)
+    assert parse_state_change({"version": 2, "regions": ["eu"]}, BUILT_IN) == (2, None, None, ["eu"])

@@ -41,8 +41,8 @@ export default function FlagForm({ flag, submitLabel, onSubmit, onCancel, onRelo
             {...field('key')}
             required
             maxLength="64"
-            pattern="[a-z0-9]+(-[a-z0-9]+)*"
-            title="Lowercase letters and digits, separated by single hyphens"
+            pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
+            title="Letters and digits, separated by single hyphens"
             placeholder="new-checkout"
           />
           <span className="hint">Used in code. It can’t be changed later.</span>

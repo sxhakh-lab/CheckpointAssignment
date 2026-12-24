@@ -65,7 +65,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 | Evaluation load | About 1,000 requests/s, p99 under 50 ms. These are targets to be measured, not results. |
 | Scale | Up to 1,000 flags, and 1,000 tenants per flag and environment (enforced) |
 | Tenants | Opaque, case-sensitive IDs. Not checked against a tenant registry. |
-| Regions | A closed list: `eu`, `il`, `us`. Defined in `validation.py` and mirrored in the UI. |
+| Environments and regions | `dev`, `staging`, `prod` and `eu`, `il`, `us` are built in. A manager can add more, and delete any of them, but not rename anything. Stored under `PK = SETTINGS`; see `catalog.py`. A flag gets an item for an added environment when first changed there. |
 | Tenant list and regions | Kept when the state becomes Off or On, but ignored |
 | Unknown flag | 404. Callers must treat any error as "off". |
 | Unknown tenant | Not an error; it is simply not targeted |
@@ -326,7 +326,7 @@ Callers must name the flags they want. This keeps the request bounded and avoids
 
 | Field | Rule |
 |---|---|
-| `key` | `^[a-z0-9]+(-[a-z0-9]+)*$`, 1 to 64 characters, immutable |
+| `key` | `^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$`, 1 to 64 characters, case-sensitive, immutable |
 | `name` | Required, 1 to 100 characters after trimming |
 | `description` | Up to 500 characters |
 | `owner` | Up to 100 characters |

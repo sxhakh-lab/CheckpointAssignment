@@ -300,6 +300,7 @@ tbody th a:hover {
   height: 0.75rem;
   border: 1px solid rgb(0 0 0 / 35%);
   border-radius: 50%;
+  background: #8a94a3; /* added environments */
 }
 
 .env-dot.dev {
@@ -327,6 +328,16 @@ tbody th a:hover {
 
 .state-bar.targeted {
   background: linear-gradient(90deg, #0fb5cc 50%, #8e3fd1 50%);
+}
+
+.card li button {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.8rem;
+}
+
+.card li .env-name {
+  display: inline-flex;
 }
 
 .visually-hidden {
@@ -424,6 +435,7 @@ legend {
 
 .regions {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
 }
 
