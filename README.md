@@ -246,6 +246,8 @@ docker compose --profile test run --rm --build tests
 docker compose --profile test run --rm --build frontend-tests
 ```
 
+GitHub Actions runs both on every push and pull request (`.github/workflows/ci.yml`).
+
 Load test, with the service running and an API key for prod (`RATE` is requests per second, default 1000):
 
 ```
