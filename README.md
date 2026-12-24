@@ -19,7 +19,7 @@ Developers and product managers use the web UI; applications ask the evaluation 
 | Redis cache, in the service and in applications | Planned, see [Caching](#caching) |
 | Sign-in with roles, and API keys for backend services | Done |
 | Publishable keys and rate limiting for browser applications | Planned |
-| Audit log | Planned |
+| Audit log and history view | Done |
 
 ## How to run
 
@@ -155,10 +155,21 @@ Base path: `/api/v1`
 | `PATCH /flags/{key}` | Edit name, description or owner |
 | `DELETE /flags/{key}` | Delete a flag; it must be off in prod |
 | `PATCH /flags/{key}/environments/{env}` | Change the state, the tenants and/or the regions |
+| `GET /flags/{key}/history` | Audit log of the flag, newest first; kept after deletion |
 | `POST /flags/{key}/environments/{env}/tenants` | Add tenants |
 | `DELETE /flags/{key}/environments/{env}/tenants/{tenant_id}` | Remove a tenant |
 
 `GET /healthz` (no base path) reports that the process is up.
+
+### Audit log
+
+Every change to a flag writes an entry in the same DynamoDB transaction, so there is no change without an entry and
+no entry without a change. This includes creating and deleting a flag. An entry has the `actor`, `action`
+(`FLAG_CREATED`, `FLAG_UPDATED`, `STATE_CHANGED` or `FLAG_DELETED`), `env`, `before` and `after`. For tenant lists
+only the IDs in `tenants_added` and `tenants_removed` are stored. API key creation and revocation are not logged.
+
+`GET /flags/{key}/history?limit=20&cursor=` returns `items` and `next_cursor`. Anyone who can view flags can read it.
+The flag page shows it under "Show history".
 
 ### Authentication
 

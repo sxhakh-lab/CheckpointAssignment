@@ -2,6 +2,7 @@
 import functools
 import random
 import time
+import uuid
 from datetime import datetime, timezone
 
 import boto3
@@ -51,6 +52,11 @@ def _load(item: dict) -> dict:
 
 def _code(error: ClientError) -> str:
     return error.response["Error"]["Code"]
+
+
+def _audit_state(state: dict) -> dict:
+    """What an audit entry keeps of an environment. Tenants are stored as changes only."""
+    return {"status": state["status"], "regions": sorted(state.get("regions", ()))}
 
 
 def backoff(attempt: int) -> None:
@@ -180,11 +186,17 @@ class Repository:
             if tenants:
                 item["tenants"] = set(tenants)
             items.append(item)
+        snapshot = {"name": name, "description": description, "owner": owner, "environments": {}}
+        for item in items[1:]:
+            state = _audit_state(item)
+            if "tenants" in item:
+                state["tenants_added"] = sorted(item["tenants"])
+            snapshot["environments"][item["env"]] = state
         failed = self._transact([
             {"Put": {"TableName": self.table, "Item": _dump(item),
                      "ConditionExpression": "attribute_not_exists(PK)"}}
             for item in items
-        ])
+        ] + [self._audit(key, actor, "FLAG_CREATED", after=snapshot)])
         if failed:
             raise FlagAlreadyExists()
 
@@ -192,37 +204,59 @@ class Repository:
     def update_metadata(self, key: str, expected_version: int, changes: dict[str, str],
                         actor: str = "system") -> None:
         """Change name, description and/or owner."""
+        current = self._current(key, "META", "flag", expected_version)
         names = {"#version": "version", "#updated_at": "updated_at", "#updated_by": "updated_by"}
-        values = {":one": 1, ":now": now(), ":actor": actor, ":expected": expected_version}
+        values = {":one": 1, ":now": now(), ":actor": actor}
         sets = ["#version = #version + :one", "#updated_at = :now", "#updated_by = :actor"]
         for field, value in changes.items():
             sets.append(f"#{field} = :{field}")
             names[f"#{field}"] = field
             values[f":{field}"] = value
-        self._versioned_update(key, "META", "flag", "SET " + ", ".join(sets), names, values)
+        audit = self._audit(key, actor, "FLAG_UPDATED",
+                            before={field: current[field] for field in changes}, after=changes)
+        self._versioned_update(current, "flag", "SET " + ", ".join(sets), names, values, audit)
 
     @_translate_outages
-    def delete_flag(self, key: str) -> None:
+    def delete_flag(self, key: str, actor: str = "system") -> None:
         """Delete the flag's four items atomically, only if prod is OFF."""
         pk = f"FLAG#{key}"
-
-        def delete(sk, **condition):
-            return {"Delete": {"TableName": self.table, "Key": _dump({"PK": pk, "SK": sk}), **condition}}
-
-        failed = self._transact([
-            delete("META", ConditionExpression="attribute_exists(PK)"),
-            delete("ENV#dev"),
-            delete("ENV#staging"),
+        for attempt in range(ATTEMPTS):
+            if attempt:
+                backoff(attempt)
+            items = {item["SK"]: item for item in self._query(
+                ConsistentRead=True,
+                KeyConditionExpression="PK = :pk",
+                ExpressionAttributeValues=_dump({":pk": pk}),
+            )}
+            if "META" not in items:
+                raise FlagNotFound()
             # A missing prod item counts as OFF, so a damaged flag can still be deleted.
-            delete("ENV#prod",
-                   ConditionExpression="attribute_not_exists(PK) OR #status = :off",
-                   ExpressionAttributeNames={"#status": "status"},
-                   ExpressionAttributeValues=_dump({":off": "OFF"})),
-        ])
-        if 0 in failed:
-            raise FlagNotFound()
-        if failed:
-            raise FlagEnabledInProd()
+            if items.get("ENV#prod", {}).get("status", "OFF") != "OFF":
+                raise FlagEnabledInProd()
+
+            meta = items["META"]
+            before = {"name": meta["name"], "description": meta["description"],
+                      "owner": meta["owner"], "environments": {}}
+            operations = []
+            for sk in ("META", *(f"ENV#{env}" for env in ENVIRONMENTS)):
+                item = items.get(sk)
+                delete = {"TableName": self.table, "Key": _dump({"PK": pk, "SK": sk})}
+                # Fails if the item changed after it was read, so `before` is what gets deleted.
+                if item:
+                    delete.update(self._unchanged(item))
+                else:
+                    delete["ConditionExpression"] = "attribute_not_exists(PK)"
+                operations.append({"Delete": delete})
+                if item and sk != "META":
+                    state = _audit_state(item)
+                    if item.get("tenants"):
+                        state["tenants_removed"] = sorted(item["tenants"])
+                    before["environments"][item["env"]] = state
+            operations.append(self._audit(key, actor, "FLAG_DELETED", before=before))
+            failed = self._transact(operations)
+            if not failed:
+                return
+        raise VersionConflict(int(meta["version"]), "flag")
 
     @_translate_outages
     def get_flag(self, key: str) -> tuple[dict, dict[str, dict]] | None:
@@ -299,60 +333,97 @@ class Repository:
                            status: str | None, tenants: list[str] | None,
                            regions: list[str] | None = None, actor: str = "system") -> dict:
         """Change one state item. None keeps the stored status, tenants or regions."""
+        current = self._current(key, f"ENV#{env}", "environment", expected_version)
+        updated = {**current, "version": expected_version + 1, "updated_at": now(), "updated_by": actor}
         sets = ["#version = #version + :one", "#updated_at = :now", "#updated_by = :actor"]
         removes = []
         names = {"#version": "version", "#updated_at": "updated_at", "#updated_by": "updated_by"}
-        values = {":one": 1, ":now": now(), ":actor": actor, ":expected": expected_version}
+        values = {":one": 1, ":now": updated["updated_at"], ":actor": actor}
         if status is not None:
             sets.append("#status = :status")
             names["#status"] = "status"
-            values[":status"] = status
+            values[":status"] = updated["status"] = status
         if tenants is not None:
             sets.append("#tenant_count = :tenant_count")
             names["#tenant_count"] = "tenant_count"
             names["#tenants"] = "tenants"
-            values[":tenant_count"] = len(set(tenants))
+            values[":tenant_count"] = updated["tenant_count"] = len(set(tenants))
             if tenants:
                 sets.append("#tenants = :tenants")
-                values[":tenants"] = set(tenants)
+                values[":tenants"] = updated["tenants"] = set(tenants)
             else:
                 removes.append("#tenants")
+                updated.pop("tenants", None)
         if regions is not None:
             names["#regions"] = "regions"
             if regions:
                 sets.append("#regions = :regions")
-                values[":regions"] = set(regions)
+                values[":regions"] = updated["regions"] = set(regions)
             else:
                 removes.append("#regions")
+                updated.pop("regions", None)
         expression = "SET " + ", ".join(sets)
         if removes:
             expression += " REMOVE " + ", ".join(removes)
-        return _environment(self._versioned_update(
-            key, f"ENV#{env}", "environment", expression, names, values))
 
-    def _versioned_update(self, key: str, sk: str, subject: str,
-                          expression: str, names: dict, values: dict) -> dict:
-        """Update one item if its version is `:expected`, and return the new item."""
+        old, new = set(current.get("tenants", ())), set(updated.get("tenants", ()))
+        audit = self._audit(key, actor, "STATE_CHANGED", env=env,
+                            before=_audit_state(current), after=_audit_state(updated),
+                            tenants_added=sorted(new - old), tenants_removed=sorted(old - new))
+        self._versioned_update(current, "environment", expression, names, values, audit)
+        return _environment(updated)
+
+    def _current(self, key: str, sk: str, subject: str, expected_version: int) -> dict:
+        """The stored item, if it is at the expected version."""
+        result = self.client.get_item(
+            TableName=self.table, Key=_dump({"PK": f"FLAG#{key}", "SK": sk}), ConsistentRead=True)
+        if "Item" not in result:
+            raise FlagNotFound()
+        item = _load(result["Item"])
+        if item["version"] != expected_version:
+            raise VersionConflict(int(item["version"]), subject)
+        return item
+
+    @staticmethod
+    def _unchanged(item: dict) -> dict:
+        """A condition that holds while the item is as it was read."""
+        # `updated_at` too: a flag deleted and created again starts over at version 1.
+        return {
+            "ConditionExpression": "#version = :expected AND #updated_at = :read_at",
+            "ExpressionAttributeNames": {"#version": "version", "#updated_at": "updated_at"},
+            "ExpressionAttributeValues": _dump(
+                {":expected": item["version"], ":read_at": item["updated_at"]}),
+        }
+
+    def _versioned_update(self, current: dict, subject: str, expression: str,
+                          names: dict, values: dict, audit: dict) -> None:
+        """Update the item and write the audit entry, if the item is still `current`."""
+        condition = self._unchanged(current)
+        key = _dump({"PK": current["PK"], "SK": current["SK"]})
+        update = {
+            "TableName": self.table,
+            "Key": key,
+            "UpdateExpression": expression,
+            # Also false when the item is missing, so an update never creates one.
+            "ConditionExpression": condition["ConditionExpression"],
+            "ExpressionAttributeNames": {**names, **condition["ExpressionAttributeNames"]},
+            "ExpressionAttributeValues": {**_dump(values), **condition["ExpressionAttributeValues"]},
+        }
         try:
-            result = self.client.update_item(
-                TableName=self.table,
-                Key=_dump({"PK": f"FLAG#{key}", "SK": sk}),
-                UpdateExpression=expression,
-                # Also false when the item is missing, so an update never creates one.
-                ConditionExpression="#version = :expected",
-                ExpressionAttributeNames=names,
-                ExpressionAttributeValues=_dump(values),
-                ReturnValues="ALL_NEW",
-                ReturnValuesOnConditionCheckFailure="ALL_OLD",
-            )
-        except ClientError as error:
-            if _code(error) != "ConditionalCheckFailedException":
+            failed = self._transact([{"Update": update}, audit])
+        except StorageUnavailable:
+            failed = []
+            # Competing writers can use up the retries; report that as the conflict it is.
+            stored = self.client.get_item(TableName=self.table, Key=key, ConsistentRead=True)
+            if "Item" in stored and _load(stored["Item"])["version"] == current["version"]:
                 raise
-            current = error.response.get("Item")
-            if not current:
-                raise FlagNotFound() from error
-            raise VersionConflict(int(_load(current)["version"]), subject) from error
-        return _load(result["Attributes"])
+        else:
+            if not failed:
+                return
+        stored = self.client.get_item(TableName=self.table, Key=key, ConsistentRead=True)
+        if "Item" not in stored:
+            raise FlagNotFound()
+        raise VersionConflict(int(_load(stored["Item"])["version"]), subject)
 
     def _transact(self, operations: list[dict]) -> list[int]:
         """Run a transaction. Return the positions of failed conditions; empty means success."""
@@ -370,6 +441,40 @@ class Repository:
                 if "TransactionConflict" not in codes:
                     raise
         raise StorageUnavailable()
+
+    # --- audit log -------------------------------------------------------
+
+    def _audit(self, key: str, actor: str, action: str, **details) -> dict:
+        """The put for one audit entry, to include in the transaction that makes the change."""
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        entry = {
+            "PK": f"AUDIT#{key}", "SK": f"{timestamp}#{uuid.uuid4().hex[:8]}",
+            "timestamp": timestamp, "actor": actor, "action": action,
+            **{name: value for name, value in details.items() if value not in (None, [])},
+        }
+        return {"Put": {"TableName": self.table, "Item": _dump(entry)}}
+
+    @_translate_outages
+    def list_audit(self, key: str, limit: int, before: str | None = None) -> list[dict]:
+        """Up to `limit` entries, newest first, older than the entry with sort key `before`."""
+        query = {
+            "TableName": self.table,
+            "KeyConditionExpression": "PK = :pk",
+            "ExpressionAttributeValues": _dump({":pk": f"AUDIT#{key}"}),
+            "ScanIndexForward": False,
+            "ConsistentRead": True,
+        }
+        if before:
+            query["ExclusiveStartKey"] = _dump({"PK": f"AUDIT#{key}", "SK": before})
+        entries = []
+        # A page also ends at 1 MB, so keep reading until there are enough.
+        while len(entries) < limit:
+            page = self.client.query(**query, Limit=limit - len(entries))
+            entries.extend(map(_load, page["Items"]))
+            if "LastEvaluatedKey" not in page:
+                break
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        return entries
 
     # --- API keys --------------------------------------------------------
 

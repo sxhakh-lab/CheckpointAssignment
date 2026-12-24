@@ -296,6 +296,23 @@ legend {
   min-width: 0;
 }
 
+.history {
+  margin-top: 1.5rem;
+}
+
+.history ol {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.history ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  overflow-wrap: anywhere;
+}
+
 dialog {
   width: min(28rem, 90vw);
   padding: 1.25rem;

@@ -25,6 +25,11 @@ def get_flag(key):
     return jsonify(_service().get_flag(key))
 
 
+@bp.get("/<key>/history")
+def get_history(key):
+    return jsonify(_service().get_history(key, request.args))
+
+
 @bp.patch("/<key>")
 def edit_flag(key):
     return jsonify(_service().edit_flag(g.user, key, json_body()))

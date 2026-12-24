@@ -15,6 +15,7 @@ MAX_BULK_FLAGS = 100
 MAX_SEARCH_LENGTH = 64
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
+DEFAULT_HISTORY_SIZE = 20
 RESERVED_KEYS = {"new"}  # /flags/new is the create page in the UI
 MAX_VERSION = 10**15  # keeps the number within what DynamoDB can store
 
@@ -202,12 +203,41 @@ def encode_cursor(key: str) -> str:
     return base64.urlsafe_b64encode(key.encode()).decode().rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> str | None:
+def _decode(cursor: str) -> str | None:
     try:
-        key = base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True).decode()
+        return base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True).decode()
     except (binascii.Error, ValueError):
         return None
+
+
+def _decode_cursor(cursor: str) -> str | None:
+    key = _decode(cursor)
     return key if is_flag_key(key) else None
+
+
+_AUDIT_ID = re.compile(r"[0-9T:.Z-]{20,32}#[0-9a-f]{8}")
+
+
+def _check_limit(args, default: int, problems: dict) -> int:
+    limit = args.get("limit", str(default))
+    if not re.fullmatch(r"[0-9]{1,3}", limit) or not 1 <= int(limit) <= MAX_PAGE_SIZE:
+        problems["limit"] = f"Must be a number from 1 to {MAX_PAGE_SIZE}."
+        return default
+    return int(limit)
+
+
+def parse_history(args) -> tuple[int, str | None]:
+    """Return (limit, ID of the entry to start after) from query parameters."""
+    problems = {}
+    limit = _check_limit(args, DEFAULT_HISTORY_SIZE, problems)
+    after = None
+    if args.get("cursor"):
+        after = _decode(args["cursor"])
+        if after is None or not _AUDIT_ID.fullmatch(after):
+            problems["cursor"] = "Invalid cursor."
+    if problems:
+        raise ValidationError(problems)
+    return limit, after
 
 
 def parse_listing(args) -> tuple[str, int, str | None]:
@@ -216,9 +246,7 @@ def parse_listing(args) -> tuple[str, int, str | None]:
     search = args.get("search", "").strip().lower()
     if len(search) > MAX_SEARCH_LENGTH:
         problems["search"] = f"Must be at most {MAX_SEARCH_LENGTH} characters."
-    limit = args.get("limit", str(DEFAULT_PAGE_SIZE))
-    if not re.fullmatch(r"[0-9]{1,3}", limit) or not 1 <= int(limit) <= MAX_PAGE_SIZE:
-        problems["limit"] = f"Must be a number from 1 to {MAX_PAGE_SIZE}."
+    limit = _check_limit(args, DEFAULT_PAGE_SIZE, problems)
     after = None
     if args.get("cursor"):
         after = _decode_cursor(args["cursor"])
@@ -226,4 +254,4 @@ def parse_listing(args) -> tuple[str, int, str | None]:
             problems["cursor"] = "Invalid cursor."
     if problems:
         raise ValidationError(problems)
-    return search, int(limit), after
+    return search, limit, after

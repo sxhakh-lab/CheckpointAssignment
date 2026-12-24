@@ -60,6 +60,9 @@ export function listFlags({ search = '', cursor = null } = {}) {
 
 export const getFlag = (key) => request(flagPath(key))
 
+export const getHistory = (key, cursor = null) =>
+  request(`${flagPath(key)}/history${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`)
+
 export const createFlag = (flag) => send('POST', '/flags', flag)
 
 export const editFlag = (key, change) => send('PATCH', flagPath(key), change)

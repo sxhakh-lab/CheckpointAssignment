@@ -16,6 +16,7 @@ vi.mock('../api.js', async (original) => ({
   editFlag: vi.fn(),
   deleteFlag: vi.fn(),
   changeState: vi.fn(),
+  getHistory: vi.fn(),
 }))
 
 const state = (status, tenants = [], version = 1, regions = []) => ({
@@ -447,4 +448,52 @@ test('an expired session offers to sign in again and keeps the input', async () 
   await dev.findByText('Your session has expired.')
   dev.getByText('mine')
   dev.getByRole('button', { name: 'Sign in again' })
+})
+
+// --- history ---
+
+const entry = (id, change) => ({
+  id,
+  timestamp: '2026-12-24T10:00:00.000000Z',
+  actor: 'dana',
+  action: 'STATE_CHANGED',
+  env: 'staging',
+  before: { status: 'TARGETED', regions: [] },
+  after: { status: 'ON', regions: ['eu'] },
+  tenants_added: [],
+  tenants_removed: [],
+  ...change,
+})
+
+test('history is loaded on demand and older entries can be added', async () => {
+  api.getHistory
+    .mockResolvedValueOnce({ items: [entry('2', { tenants_removed: ['acme'] })], next_cursor: 'c1' })
+    .mockResolvedValueOnce({
+      items: [entry('1', { action: 'FLAG_UPDATED', env: null, before: { name: 'Old' }, after: { name: 'New' } })],
+      next_cursor: null,
+    })
+  const user = open('/flags/checkout')
+  await user.click(await screen.findByRole('button', { name: 'Show history' }))
+  await screen.findByText('State: Targeted → On for everyone')
+  screen.getByText('Regions: none → eu')
+  screen.getByText('Tenants removed: acme')
+  await user.click(button('Load older'))
+  await screen.findByText('name: “Old” → “New”')
+  screen.getByText('Regions: none → eu')
+  expect(api.getHistory).toHaveBeenLastCalledWith('checkout', 'c1')
+})
+
+test('a deleted flag still shows its history', async () => {
+  api.getFlag.mockRejectedValue(new api.ApiError(404, 'FLAG_NOT_FOUND', 'This flag does not exist.'))
+  const state = { status: 'OFF', regions: [] }
+  api.getHistory.mockResolvedValue({
+    items: [
+      entry('1', { action: 'FLAG_DELETED', env: null, after: null, before: { name: 'Gone', environments: { dev: state } } }),
+    ],
+    next_cursor: null,
+  })
+  const user = open('/flags/checkout')
+  await user.click(await screen.findByRole('button', { name: 'Show history' }))
+  await screen.findByText('Name: Gone')
+  screen.getByText('dev: Off')
 })

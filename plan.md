@@ -140,7 +140,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 | State per environment (3) | `FLAG#<key>` | `ENV#<env>` | `status`, `tenants` (string set), `regions` (string set), `tenant_count`, `updated_at`, `updated_by`*, `version` |
 | Seed marker | `SYSTEM` | `SEED` | `seeded_at` |
 | API key (M5) | `APIKEY#<id>` | `META` | `hash`, `type`, `app`, `env`, `allowed_origins`, `revoked_at` |
-| Audit entry (M6) | `AUDIT#<key>` | `<timestamp>#<id>` | `actor`, `action`, `env`, `before`, `after` |
+| Audit entry (M6) | `AUDIT#<key>` | `<timestamp>#<id>` | `timestamp`, `actor`, `action`, `env`, `before`, `after`, `tenants_added`, `tenants_removed` |
 
 \* Written from M5. Flag items also carry `entity`, `flag_key` and, for state items, `env`.
 
@@ -165,11 +165,12 @@ The index is eventually consistent, so the UI applies the write response directl
 | Evaluate | `GetItem(FLAG#<key>, ENV#<env>)`, strongly consistent |
 | Flag details | `Query PK = FLAG#<key>`, strongly consistent; returns 4 items |
 | List and search | `Query GSI1PK = FLAGS`, following `LastEvaluatedKey`; group by flag, filter and page in the app |
-| Change state, tenant list or regions | `UpdateItem` on one state item, if `version = :expected` |
+| Change state, tenant list or regions | Read, then `TransactWriteItems`: update the state item if unchanged, and put the audit entry |
+| History | `Query PK = AUDIT#<key>`, newest first |
 | Add or remove tenants | Read, modify, conditional `UpdateItem`; up to 3 attempts on conflict |
-| Edit metadata | `UpdateItem` on `META`, if `version = :expected` |
-| Create flag | `TransactWriteItems`: 4 puts, each if `attribute_not_exists(PK)` |
-| Delete flag | `TransactWriteItems`: 4 deletes; the prod delete requires `status = OFF` |
+| Edit metadata | As a state change, on `META` |
+| Create flag | `TransactWriteItems`: 4 puts, each if `attribute_not_exists(PK)`, and the audit entry |
+| Delete flag | Read, then `TransactWriteItems`: 4 deletes of unchanged items and the audit entry; refused unless prod is `OFF` |
 | Bulk evaluate (M4) | `BatchGetItem` for cache misses, retrying `UnprocessedKeys` |
 
 ### Implementation notes
@@ -550,6 +551,9 @@ Each milestone ends with passing tests and a working `docker compose up`.
 **M6: audit log**
 1. Write an audit entry in the same transaction as every change. For tenant lists, store only the IDs added and removed.
 2. History endpoint and view. Entries are kept after a flag is deleted.
+
+Done. An update or delete reads the current items first, because a transaction returns no old values, and its
+conditions then require the items to be unchanged. API keys are not audited.
 
 ## 13. Trade-offs and rejected alternatives
 

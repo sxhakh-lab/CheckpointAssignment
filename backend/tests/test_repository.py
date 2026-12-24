@@ -13,7 +13,7 @@ def test_bootstrap_twice_changes_nothing(config, repository):
     bootstrap(config)
     after = repository.client.scan(TableName=config.table_name)["Items"]
     order = lambda item: (item["PK"]["S"], item["SK"]["S"])
-    assert len(before) == 13  # three flags of four items, and the seed marker
+    assert len(before) == 17  # three flags (four items and an audit entry each), the update's entry, the seed marker
     assert sorted(before, key=order) == sorted(after, key=order)
 
 

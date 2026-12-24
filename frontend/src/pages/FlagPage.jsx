@@ -5,6 +5,7 @@ import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import EnvironmentCard from '../components/EnvironmentCard.jsx'
 import ErrorBanner from '../components/ErrorBanner.jsx'
 import FlagForm from '../components/FlagForm.jsx'
+import FlagHistory from '../components/FlagHistory.jsx'
 import { ENVIRONMENTS } from '../environments.js'
 import { canEditFlags } from '../permissions.js'
 import { useUser } from '../user.js'
@@ -32,7 +33,15 @@ function FlagDetails({ flagKey }) {
     }
   }, [flagKey])
 
-  if (error) return <ErrorBanner error={error} />
+  if (error) {
+    return (
+      <>
+        <ErrorBanner error={error} />
+        {/* The history of a deleted flag is kept. */}
+        {error.code === 'FLAG_NOT_FOUND' && <FlagHistory flagKey={flagKey} />}
+      </>
+    )
+  }
   if (!flag) return <p role="status">Loading…</p>
 
   return (
@@ -75,6 +84,7 @@ function FlagDetails({ flagKey }) {
           <EnvironmentCard key={env} flagKey={flagKey} env={env} initial={flag.environments[env]} />
         ))}
       </div>
+      <FlagHistory flagKey={flagKey} />
       {deleting && <DeleteDialog flagKey={flagKey} onCancel={() => setDeleting(false)} />}
     </>
   )

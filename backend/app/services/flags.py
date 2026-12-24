@@ -11,6 +11,7 @@ from ..validation import (
     encode_cursor,
     is_flag_key,
     parse_added_tenants,
+    parse_history,
     parse_listing,
     parse_metadata_change,
     parse_new_flag,
@@ -73,7 +74,7 @@ class FlagService:
     def delete_flag(self, user: User, key: str) -> None:
         user.check_can_edit_flags()
         _check_path(key)
-        self.repository.delete_flag(key)
+        self.repository.delete_flag(key, user.username)
 
     def get_flag(self, key: str) -> dict:
         flag = self.repository.get_flag(key) if is_flag_key(key) else None
@@ -81,6 +82,24 @@ class FlagService:
             raise FlagNotFound()
         meta, environments = flag
         return {**meta, "environments": _complete(key, environments, _MISSING_DETAILS)}
+
+    def get_history(self, key: str, args) -> dict:
+        """Audit entries, newest first. They remain after the flag is deleted."""
+        _check_path(key)
+        limit, after = parse_history(args)
+        entries = self.repository.list_audit(key, limit + 1, after)
+        items = [
+            {
+                "id": entry["SK"], "timestamp": entry["timestamp"], "actor": entry["actor"],
+                "action": entry["action"], "env": entry.get("env"),
+                "before": entry.get("before"), "after": entry.get("after"),
+                "tenants_added": entry.get("tenants_added", []),
+                "tenants_removed": entry.get("tenants_removed", []),
+            }
+            for entry in entries[:limit]
+        ]
+        more = len(entries) > limit
+        return {"items": items, "next_cursor": encode_cursor(items[-1]["id"]) if more else None}
 
     def change_state(self, user: User, key: str, env: str, body) -> dict:
         _check_path(key, env)
