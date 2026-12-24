@@ -15,7 +15,7 @@ export default function SettingsPage() {
   return (
     <>
       <h2>Environments and regions</h2>
-      <p>Nothing can be renamed.</p>
+      <p className="page-intro">Names can’t be changed once added.</p>
       <div className="cards">
         <AddSection
           kind="environments"
@@ -49,7 +49,7 @@ export default function SettingsPage() {
 
 function DeleteButton({ name, onClick }) {
   return (
-    <button type="button" aria-label={`Delete ${name}`} onClick={onClick}>
+    <button type="button" className="danger" aria-label={`Delete ${name}`} onClick={onClick}>
       Delete
     </button>
   )
@@ -77,6 +77,7 @@ function DeleteDialog({ kind, name, onClose }) {
     <ConfirmDialog
       title={isRegion ? 'Delete this region?' : 'Delete this environment?'}
       confirmLabel="Delete"
+      danger
       confirmDisabled={busy || typed !== name}
       onConfirm={remove}
       onCancel={onClose}
@@ -130,23 +131,25 @@ function AddSection({ kind, title, label, hint, items }) {
   return (
     <form className="card" aria-label={title} onSubmit={submit}>
       <h3>{title}</h3>
-      <ul>{items}</ul>
-      <label>
-        {label}
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-          maxLength="20"
-          pattern="[a-z0-9]+(-[a-z0-9]+)*"
-          title="Lowercase letters and digits, separated by single hyphens"
-        />
-      </label>
+      <ul className="setting-list">{items}</ul>
+      <div className="add-setting">
+        <label>
+          {label}
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            maxLength="20"
+            pattern="[a-z0-9]+(-[a-z0-9]+)*"
+            title="Lowercase letters and digits, separated by single hyphens"
+          />
+        </label>
+        <button type="submit" className="primary" disabled={busy}>
+          {busy ? 'Working…' : 'Add'}
+        </button>
+      </div>
       <p className="hint">{hint}</p>
       <ErrorBanner error={error} />
-      <button type="submit" className="primary" disabled={busy}>
-        {busy ? 'Working…' : 'Add'}
-      </button>
     </form>
   )
 }

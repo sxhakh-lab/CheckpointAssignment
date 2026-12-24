@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, Route, Routes } from 'react-router-dom'
+import { Link, NavLink, Route, Routes } from 'react-router-dom'
 import { getMe, getSettings, goToSignIn } from './api.js'
 import ErrorBanner from './components/ErrorBanner.jsx'
 import UserMenu from './components/UserMenu.jsx'
@@ -40,7 +40,12 @@ export default function App() {
           <h1>
             <Link to="/">Feature flags</Link>
           </h1>
-          {canAddSettings(user) && <Link to="/settings">Environments and regions</Link>}
+          {canAddSettings(user) && (
+            <nav aria-label="Main">
+              <NavLink to="/">Flags</NavLink>
+              <NavLink to="/settings">Environments and regions</NavLink>
+            </nav>
+          )}
           <UserMenu />
         </header>
         <main>

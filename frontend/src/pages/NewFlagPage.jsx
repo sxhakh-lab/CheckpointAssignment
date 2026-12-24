@@ -11,7 +11,7 @@ export default function NewFlagPage() {
   return (
     <>
       <h2>New flag</h2>
-      <p>The flag starts off in every environment.</p>
+      <p className="page-intro">The flag starts off in every environment.</p>
       <FlagForm
         submitLabel="Create flag"
         onSubmit={async (values) => navigate(`/flags/${(await createFlag(values)).key}`)}

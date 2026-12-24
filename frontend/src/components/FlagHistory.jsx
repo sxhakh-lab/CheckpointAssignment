@@ -86,13 +86,15 @@ export default function FlagHistory({ flagKey }) {
           {entries.length > 0 && (
             <ol>
               {entries.map((entry) => (
-                <li key={entry.id} className="card">
-                  <p>
-                    <strong>{entry.actor}</strong> · {ACTIONS[entry.action] ?? entry.action}
-                    {entry.env && ` ${entry.env}`}
-                  </p>
-                  <p className="hint">
-                    <time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString()}</time>
+                <li key={entry.id}>
+                  <p className="history-title">
+                    <span>
+                      <strong>{entry.actor}</strong> · {ACTIONS[entry.action] ?? entry.action}
+                      {entry.env && ` ${entry.env}`}
+                    </span>
+                    <time className="hint" dateTime={entry.timestamp}>
+                      {new Date(entry.timestamp).toLocaleString()}
+                    </time>
                   </p>
                   <ul>
                     {describe(entry).map((line) => (

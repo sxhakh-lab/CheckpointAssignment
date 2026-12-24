@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { deleteFlag, editFlag, getFlag } from '../api.js'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import EnvironmentCard from '../components/EnvironmentCard.jsx'
@@ -12,7 +12,14 @@ import { useUser } from '../user.js'
 
 export default function FlagPage() {
   const { key } = useParams()
-  return <FlagDetails key={key} flagKey={key} />
+  return (
+    <>
+      <Link className="back" to="/">
+        ← All flags
+      </Link>
+      <FlagDetails key={key} flagKey={key} />
+    </>
+  )
 }
 
 function FlagDetails({ flagKey }) {
@@ -62,18 +69,19 @@ function FlagDetails({ flagKey }) {
       ) : (
         <header className="flag-header">
           <div>
-            <h2>
-              {flag.name} <code>{flag.key}</code>
-            </h2>
+            <h2>{flag.name}</h2>
+            <div className="flag-meta">
+              <code className="flag-key">{flag.key}</code>
+              {flag.owner && <span>Owner: {flag.owner}</span>}
+            </div>
             {flag.description && <p>{flag.description}</p>}
-            {flag.owner && <p className="hint">Owner: {flag.owner}</p>}
           </div>
           {canEditFlags(user) && (
             <div className="actions">
               <button type="button" onClick={() => setEditing(true)}>
                 Edit
               </button>
-              <button type="button" onClick={() => setDeleting(true)}>
+              <button type="button" className="danger" onClick={() => setDeleting(true)}>
                 Delete
               </button>
             </div>
@@ -112,6 +120,7 @@ function DeleteDialog({ flagKey, onCancel }) {
     <ConfirmDialog
       title="Delete this flag?"
       confirmLabel="Delete"
+      danger
       confirmDisabled={busy || typed !== flagKey}
       onConfirm={remove}
       onCancel={onCancel}

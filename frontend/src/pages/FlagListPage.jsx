@@ -81,7 +81,7 @@ export default function FlagListPage() {
       <ErrorBanner error={error} />
       {visible?.length > 0 && <FlagTable flags={visible} onStateChange={updateState} />}
       {visible?.length === 0 && !loading && !error && (
-        <p>{search ? 'No flags match your search.' : 'There are no flags yet.'}</p>
+        <p className="empty">{search ? 'No flags match your search.' : 'There are no flags yet.'}</p>
       )}
       {loading && <p role="status">Loading…</p>}
       {cursor && !loading && (
