@@ -4,6 +4,7 @@ import { STATUS_LABELS } from '../environments.js'
 import { canSetState } from '../permissions.js'
 import { useUser } from '../user.js'
 import ConfirmProdChange from './ConfirmProdChange.jsx'
+import EnvironmentName from './EnvironmentName.jsx'
 import ErrorBanner from './ErrorBanner.jsx'
 import RegionEditor from './RegionEditor.jsx'
 import StateBadge from './StateBadge.jsx'
@@ -73,7 +74,9 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
 
   return (
     <form className="card" aria-label={env} onSubmit={submit}>
-      <h3>{env}</h3>
+      <h3>
+        <EnvironmentName env={env} />
+      </h3>
       <p>
         Now: <StateBadge state={saved} />
       </p>

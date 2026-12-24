@@ -61,6 +61,14 @@ export default function FlagListPage() {
   return (
     <>
       <div className="toolbar">
+        <h2>Flags</h2>
+        {canEditFlags(user) && (
+          <Link className="button primary" to="/flags/new">
+            + Create flag
+          </Link>
+        )}
+      </div>
+      <div className="search">
         <input
           type="search"
           aria-label="Search by key"
@@ -69,11 +77,6 @@ export default function FlagListPage() {
           value={input}
           onChange={(event) => setInput(event.target.value)}
         />
-        {canEditFlags(user) && (
-          <Link className="button primary" to="/flags/new">
-            New flag
-          </Link>
-        )}
       </div>
       <ErrorBanner error={error} />
       {visible?.length > 0 && <FlagTable flags={visible} onStateChange={updateState} />}

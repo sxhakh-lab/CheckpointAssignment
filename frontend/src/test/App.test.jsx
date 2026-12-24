@@ -375,7 +375,7 @@ test('a product user can only look', async () => {
   signedInAs('product_user')
   open()
   await screen.findByText('Name of checkout')
-  expect(screen.queryByRole('link', { name: 'New flag' })).toBeNull()
+  expect(screen.queryByRole('link', { name: '+ Create flag' })).toBeNull()
   expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Sign out'])
 })
 

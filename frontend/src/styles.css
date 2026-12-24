@@ -4,8 +4,12 @@
   background: #f5f6f8;
 }
 
+body {
+  margin: 0;
+}
+
 main {
-  max-width: 1000px;
+  max-width: 1100px;
   margin: 0 auto;
   padding: 1.5rem;
 }
@@ -24,7 +28,7 @@ button,
   font: inherit;
   padding: 0.45rem;
   border: 1px solid #8a94a3;
-  border-radius: 4px;
+  border-radius: 6px;
   background: #fff;
 }
 
@@ -39,8 +43,8 @@ button {
 
 .primary {
   color: #fff;
-  background: #1f5fbf;
-  border-color: #1f5fbf;
+  background: #2f4fd8;
+  border-color: #2f4fd8;
 }
 
 button:disabled {
@@ -73,17 +77,20 @@ button:disabled {
   display: inline-block;
   padding: 0.15rem 0.6rem;
   white-space: nowrap;
-  border-radius: 1rem;
+  border-radius: 6px;
   font-size: 0.85rem;
-  background: #e4e7ec;
+  font-weight: 600;
+  background: #e8eaee;
 }
 
 .badge.on {
-  background: #cdeed8;
+  color: #08603a;
+  background: #d3f4e2;
 }
 
 .badge.targeted {
-  background: #d6e4fb;
+  color: #5b2391;
+  background: #eee0fb;
 }
 
 .hint {
@@ -147,6 +154,14 @@ input:disabled {
 
 .top-bar {
   justify-content: space-between;
+  padding: 0.6rem 1.5rem;
+  background: #fff;
+  border-bottom: 1px solid #e3e6eb;
+}
+
+.top-bar h1 {
+  margin: 0;
+  font-size: 1.15rem;
 }
 
 .toolbar,
@@ -164,8 +179,18 @@ input:disabled {
   justify-content: end;
 }
 
-.toolbar input {
-  flex: 0 1 20rem;
+.toolbar {
+  align-items: center;
+}
+
+.toolbar h2 {
+  margin: 0;
+}
+
+.search input {
+  box-sizing: border-box;
+  width: min(22rem, 100%);
+  margin-bottom: 1rem;
 }
 
 .flag-form {
@@ -178,24 +203,139 @@ table {
   margin-bottom: 1rem;
   border-collapse: collapse;
   background: #fff;
-  border: 1px solid #d5dae1;
+  border: 1px solid #e3e6eb;
 }
 
 th,
 td {
-  padding: 0.6rem 0.75rem;
+  padding: 0.75rem;
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid #d5dae1;
+  border-bottom: 1px solid #e3e6eb;
+}
+
+.flag-table {
+  table-layout: fixed;
+}
+
+.flag-table th:first-child {
+  width: 37%;
+  overflow-wrap: anywhere;
+}
+
+.flag-table thead .env-name {
+  display: flex;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid #d5dae1;
+  border-radius: 6px;
+  background: #eef0f3;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.flag-table tbody tr:hover {
+  background: #fafbfc;
+}
+
+.flag-table td .badge {
+  white-space: normal;
+  text-align: right;
+}
+
+.flag-table td > .badge,
+.flag-table .quick-state {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
 }
 
 tbody th {
   font-weight: normal;
 }
 
-tbody th code {
-  display: block;
+tbody th a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+tbody th a:hover {
+  text-decoration: underline;
+}
+
+.flag-meta,
+.owner,
+.env-name {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.flag-meta {
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+  margin-top: 0.35rem;
   color: #56606e;
+  font-size: 0.8rem;
+}
+
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  color: #fff;
+  background: #16808f;
+  font-size: 0.6rem;
+  font-weight: 700;
+}
+
+.env-name {
+  text-transform: capitalize;
+}
+
+.env-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1px solid rgb(0 0 0 / 35%);
+  border-radius: 50%;
+}
+
+.env-dot.dev {
+  background: #f7a8c4;
+}
+
+.env-dot.staging {
+  background: #3b5bdb;
+}
+
+.env-dot.prod {
+  background: #8e3fd1;
+}
+
+.state-bar {
+  height: 0.45rem;
+  margin-top: 0.5rem;
+  border-radius: 1rem;
+  background: #d5d9df;
+}
+
+.state-bar.on {
+  background: #0fb5cc;
+}
+
+.state-bar.targeted {
+  background: linear-gradient(90deg, #0fb5cc 50%, #8e3fd1 50%);
+}
+
+.visually-hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .quick-state {
@@ -210,6 +350,8 @@ tbody th code {
 
 .menu {
   position: absolute;
+  top: 100%;
+  right: 0;
   z-index: 1;
   display: grid;
   min-width: 10rem;
@@ -218,6 +360,10 @@ tbody th code {
   border: 1px solid #8a94a3;
   border-radius: 4px;
   box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
+}
+
+.quick-state > .message {
+  flex-basis: 100%;
 }
 
 .menu button {

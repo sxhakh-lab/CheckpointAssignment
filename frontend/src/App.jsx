@@ -25,13 +25,13 @@ export default function App() {
 
   return (
     <UserContext value={user}>
+      <header className="top-bar">
+        <h1>
+          <Link to="/">Feature flags</Link>
+        </h1>
+        <UserMenu />
+      </header>
       <main>
-        <div className="top-bar">
-          <h1>
-            <Link to="/">Feature flags</Link>
-          </h1>
-          <UserMenu />
-        </div>
         {user.roles.length === 0 ? (
           <p>You have no role in this service. Ask an administrator for one.</p>
         ) : (
