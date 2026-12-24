@@ -222,7 +222,8 @@ curl -H 'Authorization: Bearer ffs_...' \
 ```
 
 Add `&region=eu` to also match flags targeted by region; the response then includes `region`. Without it, only the
-tenant is checked. An unknown region returns 400. The bulk endpoint accepts an optional `region` too.
+tenant is checked. An unknown region returns 400, and so does an unknown or repeated
+query parameter. The bulk endpoint accepts an optional `region` too.
 
 | `reason` | `enabled` |
 |---|---|
@@ -254,7 +255,7 @@ Leaving out `status`, `tenants` or `regions` keeps its stored value.
 
 ### Today
 
-Each worker process keeps evaluation data in its own memory for 5 seconds (`EVAL_CACHE_TTL_SECONDS`; `0` disables it),
+Each worker process keeps evaluation data in its own memory for 5 seconds (`EVAL_CACHE_TTL_SECONDS`, 0 to 10; `0` disables it),
 so a change reaches callers within a few seconds. During a storage outage, the last known value is served for up to
 5 minutes. The management API and the UI always read current data.
 

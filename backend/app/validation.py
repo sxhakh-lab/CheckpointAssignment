@@ -2,6 +2,7 @@
 import base64
 import binascii
 import re
+import unicodedata
 
 from .errors import TenantLimitExceeded, ValidationError
 
@@ -91,6 +92,14 @@ def _check_fields(body, allowed: set[str]) -> dict:
     return {field: "Unknown field." for field in body.keys() - allowed}
 
 
+def _check_params(args, allowed: set[str]) -> dict:
+    """Return a problem for every unknown or repeated query parameter."""
+    problems = {name: "Unknown parameter." for name in args.keys() - allowed}
+    problems.update({name: "Must be sent only once."
+                     for name in args.keys() & allowed if len(args.getlist(name)) > 1})
+    return problems
+
+
 def _check_version(body: dict, problems: dict) -> int:
     version = body.get("version")
     # bool is a subclass of int, so check the exact type.
@@ -130,7 +139,7 @@ def parse_state_change(body, catalog) -> tuple[int, str | None, list[str] | None
 
 def parse_evaluation(args, catalog) -> tuple[str, str, str, str | None]:
     """Return (flag_key, environment, tenant_id, region) from query parameters."""
-    problems = {}
+    problems = _check_params(args, {"flag_key", "environment", "tenant_id", "region"})
     flag_key = args.get("flag_key")
     environment = args.get("environment")
     tenant_id = clean_tenant_id(args.get("tenant_id"))
@@ -147,6 +156,21 @@ def parse_evaluation(args, catalog) -> tuple[str, str, str, str | None]:
 
 
 _METADATA_LENGTHS = {"name": (1, 100), "description": (0, 500), "owner": (0, 100)}
+# These reorder the text around them. The marks U+200E and U+200F are allowed: Hebrew and Arabic need them.
+_TEXT_DIRECTION = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def _has_forbidden_character(text: str, multiline: bool) -> bool:
+    """Control and text-direction characters, line separators, and halves of surrogate pairs."""
+    return any(
+        char in _TEXT_DIRECTION or unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp")
+        for char in text if not (multiline and char in "\n\r\t")
+    )
+
+
+def _is_visible(text: str) -> bool:
+    """Whether anything is left without spaces and invisible characters."""
+    return any(unicodedata.category(char)[0] not in "CZ" for char in text)
 
 
 def _clean_metadata(body: dict, problems: dict) -> dict[str, str]:
@@ -158,6 +182,10 @@ def _clean_metadata(body: dict, problems: dict) -> dict[str, str]:
         value = body[field].strip() if isinstance(body[field], str) else None
         if value is None or not shortest <= len(value) <= longest:
             problems[field] = f"Must be text of {shortest} to {longest} characters."
+        elif _has_forbidden_character(value, multiline=field == "description"):
+            problems[field] = "Contains a control, text-direction or invalid character."
+        elif field == "name" and not _is_visible(value):
+            problems[field] = "Must contain a visible character."
         else:
             cleaned[field] = value
     return cleaned
@@ -250,7 +278,7 @@ def _check_limit(args, default: int, problems: dict) -> int:
 
 def parse_history(args) -> tuple[int, str | None]:
     """Return (limit, ID of the entry to start after) from query parameters."""
-    problems = {}
+    problems = _check_params(args, {"limit", "cursor"})
     limit = _check_limit(args, DEFAULT_HISTORY_SIZE, problems)
     after = None
     if args.get("cursor"):
@@ -264,7 +292,7 @@ def parse_history(args) -> tuple[int, str | None]:
 
 def parse_listing(args) -> tuple[str, int, str | None]:
     """Return (search, limit, key to start after) from query parameters."""
-    problems = {}
+    problems = _check_params(args, {"search", "limit", "cursor"})
     search = args.get("search", "").strip().lower()
     if len(search) > MAX_SEARCH_LENGTH:
         problems["search"] = f"Must be at most {MAX_SEARCH_LENGTH} characters."
