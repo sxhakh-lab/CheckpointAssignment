@@ -7,6 +7,7 @@ from .errors import TenantLimitExceeded, ValidationError
 
 ENVIRONMENTS = ("dev", "staging", "prod")
 STATUSES = ("OFF", "ON", "TARGETED")
+REGIONS = ("eu", "il", "us")  # mirrored in frontend/src/environments.js
 MAX_TENANTS = 1000
 MAX_KEY_LENGTH = 64
 MAX_TENANTS_PER_ADD = 100
@@ -57,6 +58,22 @@ def check_tenant_count(count: int) -> None:
         )
 
 
+def clean_regions(value) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) and item in REGIONS for item in value):
+        raise ValidationError({"regions": f"Must be a list containing only {', '.join(REGIONS)}."})
+    return sorted(set(value))
+
+
+def _check_region(source, problems: dict) -> str | None:
+    """The optional `region` of an evaluation, or None if it wasn't sent."""
+    if "region" not in source:
+        return None
+    region = source["region"]
+    if region not in REGIONS:
+        problems["region"] = f"Must be one of {', '.join(REGIONS)}."
+    return region
+
+
 def _check_fields(body, allowed: set[str]) -> dict:
     """Require a JSON object; return a problem for every unknown field."""
     if not isinstance(body, dict):
@@ -72,23 +89,24 @@ def _check_version(body: dict, problems: dict) -> int:
     return version
 
 
-def parse_state_change(body) -> tuple[int, str | None, list[str] | None]:
-    """Return (version, status, tenants); None means "keep the stored value"."""
-    problems = _check_fields(body, {"version", "status", "tenants"})
+def parse_state_change(body) -> tuple[int, str | None, list[str] | None, list[str] | None]:
+    """Return (version, status, tenants, regions); None means "keep the stored value"."""
+    problems = _check_fields(body, {"version", "status", "tenants", "regions"})
     version = _check_version(body, problems)
-    if "status" not in body and "tenants" not in body:
-        problems["body"] = "Provide status, tenants or both."
+    if not body.keys() & {"status", "tenants", "regions"}:
+        problems["body"] = "Provide status, tenants or regions."
     if "status" in body and body["status"] not in STATUSES:
         problems["status"] = f"Must be one of {', '.join(STATUSES)}."
     if problems:
         raise ValidationError(problems)
 
     tenants = clean_tenants(body["tenants"]) if "tenants" in body else None
-    return version, body.get("status"), tenants
+    regions = clean_regions(body["regions"]) if "regions" in body else None
+    return version, body.get("status"), tenants, regions
 
 
-def parse_evaluation(args) -> tuple[str, str, str]:
-    """Return (flag_key, environment, tenant_id) from query parameters."""
+def parse_evaluation(args) -> tuple[str, str, str, str | None]:
+    """Return (flag_key, environment, tenant_id, region) from query parameters."""
     problems = {}
     flag_key = args.get("flag_key")
     environment = args.get("environment")
@@ -99,9 +117,10 @@ def parse_evaluation(args) -> tuple[str, str, str]:
         problems["environment"] = f"Required. Must be one of {', '.join(ENVIRONMENTS)}."
     if tenant_id is None:
         problems["tenant_id"] = "Required. Must be a valid tenant ID."
+    region = _check_region(args, problems)
     if problems:
         raise ValidationError(problems)
-    return flag_key, environment, tenant_id
+    return flag_key, environment, tenant_id, region
 
 
 _METADATA_LENGTHS = {"name": (1, 100), "description": (0, 500), "owner": (0, 100)}
@@ -162,9 +181,9 @@ def parse_added_tenants(body) -> list[str]:
     return clean_tenants(ids, field="tenant_ids")
 
 
-def parse_bulk_evaluation(body) -> tuple[str, str, list[str]]:
-    """Return (environment, tenant_id, flag_keys without duplicates)."""
-    problems = _check_fields(body, {"environment", "tenant_id", "flag_keys"})
+def parse_bulk_evaluation(body) -> tuple[str, str, list[str], str | None]:
+    """Return (environment, tenant_id, flag_keys without duplicates, region)."""
+    problems = _check_fields(body, {"environment", "tenant_id", "flag_keys", "region"})
     environment, keys = body.get("environment"), body.get("flag_keys")
     tenant_id = clean_tenant_id(body.get("tenant_id"))
     if environment not in ENVIRONMENTS:
@@ -173,9 +192,10 @@ def parse_bulk_evaluation(body) -> tuple[str, str, list[str]]:
         problems["tenant_id"] = "Required. Must be a valid tenant ID."
     if not isinstance(keys, list) or not 1 <= len(keys) <= MAX_BULK_FLAGS or not all(map(is_flag_key, keys)):
         problems["flag_keys"] = f"Required. Must be a list of 1 to {MAX_BULK_FLAGS} valid flag keys."
+    region = _check_region(body, problems)
     if problems:
         raise ValidationError(problems)
-    return environment, tenant_id, list(dict.fromkeys(keys))
+    return environment, tenant_id, list(dict.fromkeys(keys)), region
 
 
 def encode_cursor(key: str) -> str:

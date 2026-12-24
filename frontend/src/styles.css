@@ -276,6 +276,16 @@ legend {
   background: none;
 }
 
+.regions {
+  display: flex;
+  gap: 1rem;
+}
+
+.regions label {
+  display: flex;
+  align-items: center;
+}
+
 .add-tenants {
   display: flex;
   gap: 0.5rem;

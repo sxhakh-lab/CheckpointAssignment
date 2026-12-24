@@ -31,9 +31,9 @@ These estimates assume a coding agent implements while you review and test. Your
 
 1. From a clean checkout, run `docker compose up --build` and open http://localhost:8080.
 2. Pick `new-checkout`. All three environments show their state.
-3. Set prod to "Specific tenants" with `acme` and `globex`, then save.
+3. Set prod to "Targeted" with `acme` and `globex`, then save.
 4. Evaluate `new-checkout` in prod: `acme` returns `enabled: true`, `initech` returns `false`.
-5. Set prod to Off: `acme` returns `false`. Set it back to "Specific tenants": the list is still there.
+5. Set prod to Off: `acme` returns `false`. Set it back to "Targeted": the list is still there.
 6. Open the flag in two tabs and save in both. The second save shows a conflict message.
 7. Run `docker compose down`, then `up`. The changes are still there.
 
@@ -65,9 +65,11 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 | Evaluation load | About 1,000 requests/s, p99 under 50 ms. These are targets to be measured, not results. |
 | Scale | Up to 1,000 flags, and 1,000 tenants per flag and environment (enforced) |
 | Tenants | Opaque, case-sensitive IDs. Not checked against a tenant registry. |
-| Tenant list | Kept when the state becomes Off or On, but ignored |
+| Regions | A closed list: `eu`, `il`, `us`. Defined in `validation.py` and mirrored in the UI. |
+| Tenant list and regions | Kept when the state becomes Off or On, but ignored |
 | Unknown flag | 404. Callers must treat any error as "off". |
 | Unknown tenant | Not an error; it is simply not targeted |
+| Unknown region | An error, because the list is closed. Leaving the region out is allowed. |
 | Permissions | Three roles: `manager`, `developer` and `product_user` (section 7). Prod changes need confirmation in the UI. |
 | Deployment | Local Docker only. Environment variables allow pointing at real DynamoDB. |
 
@@ -109,7 +111,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 ```
 
 - **Routes** parse and validate HTTP. **Services** hold the rules. The **repository** is the only module that uses boto3.
-- Evaluation is a pure function: `evaluate(status, tenants, tenant_id) -> (enabled, reason)`.
+- Evaluation is a pure function: `evaluate(status, tenants, tenant_id, regions, region) -> (enabled, reason)`.
 - Unknown non-API paths return `index.html` so React routes work. Unknown `/api/*` paths return a JSON 404, never HTML.
 
 ## 4. DynamoDB design
@@ -135,7 +137,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 | Item | PK | SK | Attributes |
 |---|---|---|---|
 | Flag metadata | `FLAG#<key>` | `META` | `name`, `description`, `owner`, `created_at`, `updated_at`, `updated_by`*, `version` |
-| State per environment (3) | `FLAG#<key>` | `ENV#<env>` | `status`, `tenants` (string set), `tenant_count`, `updated_at`, `updated_by`*, `version` |
+| State per environment (3) | `FLAG#<key>` | `ENV#<env>` | `status`, `tenants` (string set), `regions` (string set), `tenant_count`, `updated_at`, `updated_by`*, `version` |
 | Seed marker | `SYSTEM` | `SEED` | `seeded_at` |
 | API key (M5) | `APIKEY#<id>` | `META` | `hash`, `type`, `app`, `env`, `allowed_origins`, `revoked_at` |
 | Audit entry (M6) | `AUDIT#<key>` | `<timestamp>#<id>` | `actor`, `action`, `env`, `before`, `after` |
@@ -152,7 +154,7 @@ Do not cut the version check, the index, or the seed marker. They are cheap now 
 | GSI1SK | `<key>#META` or `<key>#ENV#<env>` |
 | Projection | INCLUDE: `entity`, `flag_key`, `env`, `name`, `owner`, `status`, `tenant_count`, `version`, `updated_at`, `updated_by` |
 
-**`tenants` is deliberately not projected.** This keeps the index small: about 4,000 items and 1 MB at 1,000 flags, however long the tenant lists are. A projection can't be changed after creation, which is why `updated_by` is included from day one.
+**`tenants` and `regions` are deliberately not projected.** This keeps the index small: about 4,000 items and 1 MB at 1,000 flags, however long the tenant lists are. A projection can't be changed after creation, which is why `updated_by` is included from day one. It also means the list API can't return regions, so the UI doesn't claim to know them there.
 
 The index is eventually consistent, so the UI applies the write response directly instead of refetching the list.
 
@@ -163,7 +165,7 @@ The index is eventually consistent, so the UI applies the write response directl
 | Evaluate | `GetItem(FLAG#<key>, ENV#<env>)`, strongly consistent |
 | Flag details | `Query PK = FLAG#<key>`, strongly consistent; returns 4 items |
 | List and search | `Query GSI1PK = FLAGS`, following `LastEvaluatedKey`; group by flag, filter and page in the app |
-| Change state or tenant list | `UpdateItem` on one state item, if `version = :expected` |
+| Change state, tenant list or regions | `UpdateItem` on one state item, if `version = :expected` |
 | Add or remove tenants | Read, modify, conditional `UpdateItem`; up to 3 attempts on conflict |
 | Edit metadata | `UpdateItem` on `META`, if `version = :expected` |
 | Create flag | `TransactWriteItems`: 4 puts, each if `attribute_not_exists(PK)` |
@@ -175,7 +177,7 @@ The index is eventually consistent, so the UI applies the write response directl
 - **Versions are per item**, so editing dev never conflicts with editing prod.
 - Updates require the item to exist. Otherwise, `UpdateItem` could recreate part of a flag that was just deleted.
 - Use `ReturnValuesOnConditionCheckFailure=ALL_OLD` to tell failures apart: no item returned means 404, an item means 409.
-- DynamoDB rejects empty sets. Remove the `tenants` attribute when the list is empty and read a missing attribute as `[]`.
+- DynamoDB rejects empty sets. Remove the `tenants` or `regions` attribute when the list is empty and read a missing attribute as `[]`. Items from before regions existed need no migration.
 - `status`, `name` and `owner` need checking against DynamoDB's reserved words. Always use expression attribute names.
 - **Size:** 1,000 tenants at 64 characters is about 64 KB, well under the 400 KB item limit.
 
@@ -199,10 +201,10 @@ Base path is `/api/v1`. Bodies are JSON and timestamps are ISO 8601 UTC.
 | `GET /flags/{key}` | Details | 200 | 404 | M1 |
 | `PATCH /flags/{key}` | Edit name, description, owner | 200 | 400, 404, 409 | M3 |
 | `DELETE /flags/{key}` | Delete | 204 | 404, 409 | M3 |
-| `PATCH /flags/{key}/environments/{env}` | Change state and/or tenant list | 200 | 400, 404, 409 | M1 |
+| `PATCH /flags/{key}/environments/{env}` | Change state, tenant list and/or regions | 200 | 400, 404, 409 | M1 |
 | `POST /flags/{key}/environments/{env}/tenants` | Add tenants | 200 | 400, 404, 409 | M2 |
 | `DELETE /flags/{key}/environments/{env}/tenants/{tenant_id}` | Remove a tenant | 200 | 400, 404, 409 | M2 |
-| `GET /evaluate?flag_key=&environment=&tenant_id=` | Evaluate one flag | 200 | 400, 404 | M1 |
+| `GET /evaluate?flag_key=&environment=&tenant_id=&region=` | Evaluate one flag | 200 | 400, 404 | M1 |
 | `POST /evaluate/bulk` | Evaluate up to 100 flags | 200 | 400 | M4 |
 | `GET /flags/{key}/history` | Audit entries, newest first | 200 | 400 | M6 |
 | `GET /healthz` (no base path) | Process is up | 200 | | M1 |
@@ -223,9 +225,9 @@ Any endpoint can return 503 when DynamoDB is unavailable. From M5, any endpoint 
   "updated_at": "2026-12-23T10:00:00Z",
   "version": 1,
   "environments": {
-    "dev":     {"status": "ON", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": "2026-12-23T10:00:00Z"},
-    "staging": {"status": "TARGETED", "tenants": ["acme", "globex"], "tenant_count": 2, "version": 3, "updated_at": "2026-12-23T11:30:00Z"},
-    "prod":    {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": "2026-12-23T10:00:00Z"}
+    "dev":     {"status": "ON", "tenants": [], "regions": [], "tenant_count": 0, "version": 1, "updated_at": "2026-12-23T10:00:00Z"},
+    "staging": {"status": "TARGETED", "tenants": ["acme", "globex"], "regions": ["eu"], "tenant_count": 2, "version": 3, "updated_at": "2026-12-23T11:30:00Z"},
+    "prod":    {"status": "OFF", "tenants": [], "regions": [], "tenant_count": 0, "version": 1, "updated_at": "2026-12-23T10:00:00Z"}
   }
 }
 ```
@@ -235,24 +237,24 @@ Any endpoint can return 503 when DynamoDB is unavailable. From M5, any endpoint 
 `PATCH /api/v1/flags/new-checkout/environments/prod`
 
 ```json
-{"status": "TARGETED", "tenants": ["acme", "globex"], "version": 1}
+{"status": "TARGETED", "tenants": ["acme", "globex"], "regions": ["eu"], "version": 1}
 ```
 
-- `version` is required, along with at least one of `status` and `tenants`.
-- Omitting `tenants` keeps the stored list. Sending it replaces the list, and `[]` clears it.
-- `TARGETED` with no tenants is allowed and means off for everyone. The UI shows a warning.
+- `version` is required, along with at least one of `status`, `tenants` and `regions`.
+- Omitting `tenants` or `regions` keeps the stored list. Sending one replaces it, and `[]` clears it.
+- `TARGETED` with no tenants and no regions is allowed and means off for everyone. The UI shows a warning.
 
 The response is the updated environment object:
 
 ```json
-{"environment": "prod", "status": "TARGETED", "tenants": ["acme", "globex"], "tenant_count": 2, "version": 2, "updated_at": "2026-12-23T12:00:00Z"}
+{"environment": "prod", "status": "TARGETED", "tenants": ["acme", "globex"], "regions": ["eu"], "tenant_count": 2, "version": 2, "updated_at": "2026-12-23T12:00:00Z"}
 ```
 
 ### Add and remove tenants
 
 `POST .../environments/prod/tenants` with `{"tenant_ids": ["initech"]}` accepts 1 to 100 IDs.
 
-Both operations change only the list, never the status, and return the environment object. They are idempotent and need no `version`, because the server retries conflicts. A 409 is returned only if all retries fail.
+Both operations change only the tenant list, never the status or regions, and return the environment object. They are idempotent and need no `version`, because the server retries conflicts. A 409 is returned only if all retries fail.
 
 ### List and search
 
@@ -301,7 +303,11 @@ Both operations change only the list, never the status, and return the environme
 {"flag_key": "new-checkout", "environment": "prod", "tenant_id": "acme", "enabled": true, "reason": "TENANT_TARGETED"}
 ```
 
-`reason` is `OFF`, `ON_FOR_EVERYONE`, `TENANT_TARGETED` or `TENANT_NOT_TARGETED`.
+`reason` is `OFF`, `ON_FOR_EVERYONE`, `TENANT_TARGETED`, `REGION_TARGETED` or `TENANT_NOT_TARGETED`.
+
+- `region` is optional here and in the bulk request. The single response includes it only if it was sent.
+- With `TARGETED`, the flag is on if the tenant or the region matches. A tenant match takes precedence in `reason`.
+- `TENANT_NOT_TARGETED` means that neither matched. The name predates regions and is kept for existing clients.
 
 `POST /api/v1/evaluate/bulk`
 
@@ -325,6 +331,7 @@ Callers must name the flags they want. This keeps the request bounded and avoids
 | `owner` | Up to 100 characters |
 | Tenant ID | `^[A-Za-z0-9._:-]{1,64}$`, trimmed, duplicates removed |
 | Tenant list | Up to 1,000 per flag and environment |
+| `regions`, `region` | `eu`, `il` or `us`, lowercase; duplicates in `regions` removed |
 | `version` | Positive integer |
 | Request body | Up to 256 KB, unknown fields rejected |
 
@@ -362,12 +369,12 @@ An invalid `environment` in a query string or body is a 400.
 | `/flags/:key` | Details, environment cards, tenant editor. Edit and delete come in M3, history in M6. | M2 |
 | `/flags/new` | Create form | M3 |
 
-**Components:** `FlagTable`, `StateBadge`, `QuickStateMenu`, `EnvironmentCard`, `TenantEditor`, `ConfirmDialog`, `FlagForm`, `ErrorBanner`, and an `api.js` client that turns error responses into typed errors.
+**Components:** `FlagTable`, `StateBadge`, `QuickStateMenu`, `EnvironmentCard`, `TenantEditor`, `RegionEditor`, `ConfirmDialog`, `FlagForm`, `ErrorBanner`, and an `api.js` client that turns error responses into typed errors.
 
 **Behavior:**
 
 - Search waits 300 ms after typing and ignores responses that arrive out of order.
-- Quick change to Off or On applies directly. "Specific tenants" reuses the stored list, or opens the details page if it is empty.
+- Quick change to Off or On applies directly. "Targeted" reuses the stored tenants and regions, or opens the details page if there are no tenants.
 - On a 409, keep the user's unsaved input, explain what happened and offer a reload. Never overwrite silently.
 - State is shown with text as well as color.
 - Deleting requires typing the flag key.
@@ -389,7 +396,7 @@ Roles come from the identity provider at sign-in. Sessions last one hour, which 
 | View flags | Yes | Yes | Yes |
 | Create, edit and delete flags | No | Yes | No |
 | Change dev and staging | No | Yes | No |
-| Turn on in prod, or change the tenant list while it is on | Yes | No | No |
+| Turn on in prod, or change the tenants or regions while it is on | Yes | No | No |
 | Turn off in prod | Yes | Yes | No |
 
 - Each key belongs to one application and one environment. A request for another environment gets 403.

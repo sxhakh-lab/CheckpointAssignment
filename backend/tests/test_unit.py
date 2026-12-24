@@ -2,7 +2,7 @@ import pytest
 
 from app.errors import TenantLimitExceeded, ValidationError
 from app.services.evaluation import evaluate
-from app.validation import clean_tenants, is_flag_key, parse_state_change
+from app.validation import clean_regions, clean_tenants, is_flag_key, parse_state_change
 
 
 @pytest.mark.parametrize("status, tenants, expected", [
@@ -16,6 +16,21 @@ from app.validation import clean_tenants, is_flag_key, parse_state_change
 ])
 def test_evaluate(status, tenants, expected):
     assert evaluate(status, tenants, "acme") == expected
+
+
+@pytest.mark.parametrize("status, tenants, regions, region, expected", [
+    ("TARGETED", [], ["eu"], "eu", (True, "REGION_TARGETED")),
+    ("TARGETED", [], ["eu"], "us", (False, "TENANT_NOT_TARGETED")),
+    ("TARGETED", [], ["eu"], None, (False, "TENANT_NOT_TARGETED")),
+    ("TARGETED", [], [], "eu", (False, "TENANT_NOT_TARGETED")),
+    ("TARGETED", ["acme"], ["eu"], "eu", (True, "TENANT_TARGETED")),
+    ("TARGETED", ["acme"], ["eu"], "us", (True, "TENANT_TARGETED")),
+    ("TARGETED", ["globex"], ["eu"], "eu", (True, "REGION_TARGETED")),
+    ("ON", [], ["eu"], "us", (True, "ON_FOR_EVERYONE")),
+    ("OFF", ["acme"], ["eu"], "eu", (False, "OFF")),
+])
+def test_evaluate_with_region(status, tenants, regions, region, expected):
+    assert evaluate(status, tenants, "acme", regions, region) == expected
 
 
 @pytest.mark.parametrize("key, valid", [
@@ -37,6 +52,18 @@ def test_invalid_tenants(tenants):
         clean_tenants(tenants)
 
 
+def test_regions_are_sorted_and_deduplicated():
+    assert clean_regions(["us", "eu", "us"]) == ["eu", "us"]
+    assert clean_regions([]) == []
+
+
+@pytest.mark.parametrize("regions", ["eu", None, {"eu": 1}, ["mars"], ["EU"], [" eu"], [""], [1], [None], [["eu"]]])
+def test_invalid_regions(regions):
+    with pytest.raises(ValidationError) as error:
+        clean_regions(regions)
+    assert set(error.value.details) == {"regions"}
+
+
 def test_tenant_limit():
     ids = [f"t{i}" for i in range(1000)]
     assert len(clean_tenants(ids + ids)) == 1000
@@ -56,6 +83,8 @@ def test_tenant_limit():
     ({"status": None, "version": 1}, "status"),
     ({"status": [], "version": 1}, "status"),
     ({"tenants": None, "version": 1}, "tenants"),
+    ({"regions": None, "version": 1}, "regions"),
+    ({"regions": ["eu"]}, "version"),
     ({"status": "ON", "version": 1, "extra": 1}, "extra"),
 ])
 def test_invalid_state_change(body, field):
@@ -65,5 +94,6 @@ def test_invalid_state_change(body, field):
 
 
 def test_state_change_keeps_omitted_fields_as_none():
-    assert parse_state_change({"version": 2, "status": "OFF"}) == (2, "OFF", None)
-    assert parse_state_change({"version": 2, "tenants": []}) == (2, None, [])
+    assert parse_state_change({"version": 2, "status": "OFF"}) == (2, "OFF", None, None)
+    assert parse_state_change({"version": 2, "tenants": []}) == (2, None, [], None)
+    assert parse_state_change({"version": 2, "regions": ["eu"]}) == (2, None, None, ["eu"])

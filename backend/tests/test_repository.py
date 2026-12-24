@@ -60,10 +60,24 @@ def test_parallel_updates_have_one_winner(repository):
     assert repository.get_environment("dark-mode", "prod")["version"] == 2
 
 
-def test_index_does_not_contain_tenants(config, repository):
+def test_index_does_not_contain_tenants_or_regions(config, repository):
+    repository.update_environment("new-checkout", "staging", 1, None, None, ["eu"])
     items = repository.client.scan(TableName=config.table_name, IndexName="GSI1")["Items"]
     assert len(items) == 12
-    assert not any("tenants" in item for item in items)
+    assert not any("tenants" in item or "regions" in item for item in items)
+
+
+def test_empty_lists_are_removed_together(config, repository):
+    repository.update_environment("new-checkout", "staging", 1, None, None, ["il", "eu"])
+
+    def stored():
+        return repository.client.get_item(TableName=config.table_name, Key={
+            "PK": {"S": "FLAG#new-checkout"}, "SK": {"S": "ENV#staging"}})["Item"]
+
+    assert sorted(stored()["regions"]["SS"]) == ["eu", "il"]
+    state = repository.update_environment("new-checkout", "staging", 2, None, [], [])
+    assert (state["tenants"], state["regions"], state["tenant_count"]) == ([], [], 0)
+    assert not {"tenants", "regions"} & stored().keys()
 
 
 def test_list_follows_pagination(repository):

@@ -44,12 +44,14 @@ def test_details(client):
         "key": "new-checkout", "name": "New checkout", "description": "Redesigned checkout flow",
         "owner": "payments", "created_at": created_at, "updated_at": created_at, "updated_by": "system", "version": 1,
         "environments": {
-            "dev": {"status": "ON", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": created_at,
+            "dev": {"status": "ON", "tenants": [], "regions": [], "tenant_count": 0,
+                    "version": 1, "updated_at": created_at,
                     "updated_by": "system"},
-            "staging": {"status": "TARGETED", "tenants": ["acme", "globex"], "tenant_count": 2,
-                        "version": 1, "updated_at": created_at,
+            "staging": {"status": "TARGETED", "tenants": ["acme", "globex"], "regions": [],
+                        "tenant_count": 2, "version": 1, "updated_at": created_at,
                     "updated_by": "system"},
-            "prod": {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 1, "updated_at": created_at,
+            "prod": {"status": "OFF", "tenants": [], "regions": [], "tenant_count": 0,
+                    "version": 1, "updated_at": created_at,
                     "updated_by": "system"},
         },
     }
@@ -75,7 +77,7 @@ def test_change_state_and_keep_list_when_off(client):
     updated_at = body.pop("updated_at")
     assert updated_at.endswith("Z")
     assert body == {"environment": "prod", "status": "TARGETED", "tenants": ["acme", "globex"],
-                    "tenant_count": 2, "version": 2, "updated_by": "test-user"}
+                    "regions": [], "tenant_count": 2, "version": 2, "updated_by": "test-user"}
     assert evaluate(client, "acme").get_json() == {
         "flag_key": "new-checkout", "environment": "prod", "tenant_id": "acme",
         "enabled": True, "reason": "TENANT_TARGETED"}

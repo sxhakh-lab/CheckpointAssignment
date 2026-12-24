@@ -38,8 +38,8 @@ export default function QuickStateMenu({ flagKey, env, state, onChange }) {
   function choose(status) {
     setOpen(false)
     if (status === state.status) return
-    if (status === 'TARGETED' && state.tenant_count === 0) {
-      navigate(`/flags/${flagKey}`) // there is no list to reuse, so it has to be entered
+    if (status === 'TARGETED' && state.tenant_count === 0 && !state.regions?.length) {
+      navigate(`/flags/${flagKey}`) // nothing known to reuse, so check or enter the targets there
     } else if (env === 'prod') {
       setConfirming(status)
     } else {
@@ -95,6 +95,7 @@ export default function QuickStateMenu({ flagKey, env, state, onChange }) {
           flagKey={flagKey}
           status={confirming}
           tenantCount={state.tenant_count}
+          regions={state.regions}
           onConfirm={() => apply(confirming)}
           onCancel={() => setConfirming(null)}
         />

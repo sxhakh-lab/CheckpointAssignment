@@ -43,12 +43,15 @@ RULES = [
     # turning prod on
     ("PATCH", env(CHECKOUT, "prod"), {"status": "ON", "version": 1}, {M}),
     ("PATCH", env(CHECKOUT, "prod"), {"status": "TARGETED", "tenants": ["acme"], "version": 1}, {M}),
+    ("PATCH", env(CHECKOUT, "prod"), {"status": "TARGETED", "regions": ["eu"], "version": 1}, {M}),
     # turning prod off
     ("PATCH", env(DARK, "prod"), {"status": "OFF", "version": 1}, {M, D}),
-    # the prod list: free to prepare while off, but live while on
+    # the prod lists: free to prepare while off, but live while on
     ("PATCH", env(CHECKOUT, "prod"), {"tenants": ["acme"], "version": 1}, {M, D}),
     ("POST", env(CHECKOUT, "prod") + "/tenants", {"tenant_ids": ["x"]}, {M, D}),
+    ("PATCH", env(CHECKOUT, "prod"), {"regions": ["eu"], "version": 1}, {M, D}),
     ("PATCH", env(DARK, "prod"), {"tenants": ["acme"], "version": 1}, {M}),
+    ("PATCH", env(DARK, "prod"), {"regions": ["eu"], "version": 1}, {M}),
     ("POST", env(DARK, "prod") + "/tenants", {"tenant_ids": ["x"]}, {M}),
     ("DELETE", env(DARK, "prod") + "/tenants/x", None, {M}),
 ]

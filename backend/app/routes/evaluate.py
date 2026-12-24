@@ -13,13 +13,13 @@ def _service():
 
 @bp.get("")
 def evaluate():
-    flag_key, environment, tenant_id = parse_evaluation(request.args)
+    flag_key, environment, tenant_id, region = parse_evaluation(request.args)
     check_key_environment(environment)
-    return jsonify(_service().evaluate_flag(flag_key, environment, tenant_id))
+    return jsonify(_service().evaluate_flag(flag_key, environment, tenant_id, region))
 
 
 @bp.post("/bulk")
 def evaluate_bulk():
-    environment, tenant_id, flag_keys = parse_bulk_evaluation(json_body())
+    environment, tenant_id, flag_keys, region = parse_bulk_evaluation(json_body())
     check_key_environment(environment)
-    return jsonify(_service().evaluate_flags(environment, tenant_id, flag_keys))
+    return jsonify(_service().evaluate_flags(environment, tenant_id, flag_keys, region))

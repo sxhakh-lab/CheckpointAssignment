@@ -20,6 +20,7 @@ MAX_ENTRIES = 10_000  # unknown keys are cached too, so the size needs a bound
 class State:
     status: str
     tenants: frozenset[str]
+    regions: frozenset[str]
 
 
 @dataclass
@@ -72,7 +73,8 @@ class EvaluationCache:
         else:
             items = self.repository.get_environments(env, keys)
         states = {
-            key: State(items[key]["status"], frozenset(items[key]["tenants"])) if key in items else None
+            key: State(items[key]["status"], frozenset(items[key]["tenants"]), frozenset(items[key]["regions"]))
+            if key in items else None
             for key in keys
         }
         if self.ttl > 0:

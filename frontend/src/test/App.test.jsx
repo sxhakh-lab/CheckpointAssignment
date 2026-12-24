@@ -18,9 +18,10 @@ vi.mock('../api.js', async (original) => ({
   changeState: vi.fn(),
 }))
 
-const state = (status, tenants = [], version = 1) => ({
+const state = (status, tenants = [], version = 1, regions = []) => ({
   status,
   tenants,
+  regions,
   tenant_count: tenants.length,
   version,
 })
@@ -48,7 +49,7 @@ beforeEach(() => {
   api.listFlags.mockResolvedValue({ items: [makeFlag()], next_cursor: null })
   api.getFlag.mockResolvedValue(makeFlag())
   api.changeState.mockImplementation(async (_key, _env, change) =>
-    state(change.status, change.tenants ?? ['acme'], change.version + 1),
+    state(change.status, change.tenants ?? ['acme'], change.version + 1, change.regions),
   )
 })
 
@@ -84,15 +85,15 @@ test('quick change in prod needs confirmation', async () => {
   expect(api.changeState).not.toHaveBeenCalled()
 
   await user.click(await badge('prod'))
-  await user.click(button('Specific tenants')) // reuses the stored list
+  await user.click(button('Targeted')) // reuses the stored list
   await user.click(button('Change prod'))
   expect(api.changeState).toHaveBeenCalledWith('checkout', 'prod', { status: 'TARGETED', version: 1 })
 })
 
-test('quick change to specific tenants without a list opens the details', async () => {
+test('quick change to targeted without tenants opens the details', async () => {
   const user = open()
   await user.click(await badge('dev'))
-  await user.click(button('Specific tenants'))
+  await user.click(button('Targeted'))
   await card('dev')
   expect(api.changeState).not.toHaveBeenCalled()
 })
@@ -170,6 +171,7 @@ test('tenants are added, removed and saved, including text not added yet', async
   expect(api.changeState).toHaveBeenCalledWith('checkout', 'staging', {
     status: 'TARGETED',
     tenants: ['globex', 'initech', 'umbrella'],
+    regions: [],
     version: 1,
   })
   await staging.findByText('Saved')
@@ -202,6 +204,115 @@ test('a conflict keeps the input until the user reloads', async () => {
   expect(dev.queryByText('mine')).toBeNull()
   await user.click(dev.getByRole('button', { name: 'Save' }))
   expect(api.changeState.mock.lastCall[2].version).toBe(5)
+})
+
+// --- regions ---
+
+const region = (view, name) => view.getByRole('checkbox', { name })
+const checked = (view) => view.getAllByRole('checkbox').filter((box) => box.checked).map((box) => box.parentElement.textContent)
+
+function openWith(env, environment) {
+  const flag = makeFlag()
+  flag.environments[env] = environment
+  api.getFlag.mockResolvedValue(flag)
+  return open('/flags/checkout')
+}
+
+test('regions are selected and saved', async () => {
+  const user = openWith('staging', state('TARGETED', ['acme'], 1, ['us']))
+  const staging = await card('staging')
+  expect(checked(staging)).toEqual(['us'])
+  await user.click(region(staging, 'eu'))
+  await user.click(region(staging, 'il'))
+  await user.click(region(staging, 'us'))
+  await user.click(staging.getByRole('button', { name: 'Save' }))
+  expect(api.changeState).toHaveBeenCalledWith('checkout', 'staging', {
+    status: 'TARGETED',
+    tenants: ['acme'],
+    regions: ['eu', 'il'],
+    version: 1,
+  })
+  await staging.findByText('Saved')
+  expect(checked(staging)).toEqual(['eu', 'il'])
+  staging.getByText('Targeted (1 tenant, eu, il)')
+})
+
+test('the warning needs both lists to be empty', async () => {
+  const user = openWith('dev', state('TARGETED'))
+  const dev = await card('dev')
+  const warning = () => dev.queryByText(/off for everyone/)
+  expect(warning()).not.toBeNull()
+  dev.getByText('Targeted (nobody)')
+  await user.click(region(dev, 'eu'))
+  expect(warning()).toBeNull()
+  await user.click(region(dev, 'eu'))
+  expect(warning()).not.toBeNull()
+  await user.type(dev.getByRole('textbox', { name: 'Add tenant IDs' }), 'acme')
+  expect(warning()).toBeNull()
+  await user.selectOptions(dev.getByLabelText(/^State/), 'OFF')
+  dev.getByText(/The lists are kept/)
+})
+
+test('regions are disabled while on for everyone, and stay selected', async () => {
+  const user = openWith('staging', state('TARGETED', [], 1, ['eu']))
+  const staging = await card('staging')
+  await user.selectOptions(staging.getByLabelText(/^State/), 'ON')
+  expect(region(staging, 'eu').matches(':disabled')).toBe(true)
+  await user.click(staging.getByRole('button', { name: 'Save' }))
+  expect(api.changeState.mock.lastCall[2]).toMatchObject({ status: 'ON', regions: ['eu'] })
+  await user.selectOptions(staging.getByLabelText(/^State/), 'TARGETED')
+  expect(region(staging, 'eu').matches(':disabled')).toBe(false)
+  expect(checked(staging)).toEqual(['eu'])
+})
+
+test.each([
+  ['product_user', state('OFF'), true],
+  ['developer', state('TARGETED', ['acme']), true],
+  ['developer', state('OFF'), false],
+  ['manager', state('TARGETED', ['acme']), false],
+])('regions in prod for a %s', async (role, environment, disabled) => {
+  signedInAs(role)
+  openWith('prod', environment)
+  expect(region(await card('prod'), 'eu').matches(':disabled')).toBe(disabled)
+})
+
+test('reloading after a conflict resets regions', async () => {
+  const user = open('/flags/checkout')
+  const dev = await card('dev')
+  api.changeState.mockRejectedValueOnce(conflict())
+  await user.click(region(dev, 'us'))
+  await user.click(dev.getByRole('button', { name: 'Save' }))
+  await dev.findByRole('alert')
+  expect(checked(dev)).toEqual(['us'])
+  const fresh = makeFlag()
+  fresh.environments.dev = state('TARGETED', [], 5, ['il'])
+  api.getFlag.mockResolvedValue(fresh)
+  await user.click(dev.getByRole('button', { name: 'Reload' }))
+  await waitFor(() => expect(checked(dev)).toEqual(['il']))
+})
+
+test('confirming prod shows tenants and regions', async () => {
+  const user = openWith('prod', state('TARGETED', ['acme'], 1, ['eu', 'us']))
+  const prod = await card('prod')
+  await user.click(prod.getByRole('button', { name: 'Save' }))
+  const dialog = within(screen.getByRole('dialog'))
+  dialog.getByText('Tenants: 1')
+  dialog.getByText('Regions: eu, us')
+})
+
+test('the list makes no claim about regions it does not know', async () => {
+  const listed = makeFlag()
+  for (const env of ['dev', 'staging', 'prod']) delete listed.environments[env].regions
+  listed.environments.dev = { status: 'TARGETED', tenant_count: 0, version: 1 }
+  api.listFlags.mockResolvedValue({ items: [listed], next_cursor: null })
+  const user = open()
+  expect((await badge('dev')).textContent).toBe('Targeted')
+  expect((await badge('staging')).textContent).toBe('Targeted (2 tenants)')
+  await user.click(await badge('prod'))
+  await user.click(button('Targeted'))
+  const dialog = within(screen.getByRole('dialog'))
+  dialog.getByText('Any regions saved for this flag also apply.')
+  expect(dialog.queryByText(/none/)).toBeNull()
 })
 
 // --- lifecycle ---
@@ -298,7 +409,7 @@ test('a developer can turn prod off from the list', async () => {
   api.listFlags.mockResolvedValue({ items: [live], next_cursor: null })
   const user = open()
   await user.click(await badge('prod'))
-  expect(screen.queryByRole('button', { name: 'Specific tenants' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Targeted' })).toBeNull()
   await user.click(button('Off'))
   await user.click(button('Change prod'))
   expect(api.changeState).toHaveBeenCalledWith('checkout', 'prod', { status: 'OFF', version: 1 })

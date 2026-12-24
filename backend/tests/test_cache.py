@@ -7,6 +7,7 @@ from app.evaluation_cache import EvaluationCache
 class FakeRepository:
     def __init__(self):
         self.flags = {"a": "ON", "b": "OFF"}
+        self.regions = []
         self.reads = 0
         self.down = False
         self.during_read = lambda: None
@@ -15,7 +16,8 @@ class FakeRepository:
         self.reads += 1
         if self.down:
             raise StorageUnavailable()
-        result = {key: {"status": self.flags[key], "tenants": []} for key in keys if key in self.flags}
+        result = {key: {"status": self.flags[key], "tenants": [], "regions": self.regions}
+                  for key in keys if key in self.flags}
         self.during_read()
         return result
 
@@ -63,6 +65,13 @@ def test_change_is_visible_after_ttl(cache, repo, clock):
 def test_not_found_is_cached(cache, repo):
     assert status(cache, "x") is None
     assert status(cache, "x") is None
+    assert repo.reads == 1
+
+
+def test_regions_are_cached_with_the_state(cache, repo):
+    repo.regions = ["eu"]
+    assert cache.get_many("prod", ["a"])["a"].regions == {"eu"}
+    assert cache.get_many("prod", ["a"])["a"].regions == {"eu"}
     assert repo.reads == 1
 
 

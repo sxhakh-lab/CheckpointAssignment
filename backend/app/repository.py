@@ -80,6 +80,7 @@ def _environment(item: dict) -> dict:
     return {
         "status": item["status"],
         "tenants": sorted(item.get("tenants", ())),  # DynamoDB can't store an empty set
+        "regions": sorted(item.get("regions", ())),
         "tenant_count": int(item["tenant_count"]),
         "version": int(item["version"]),
         "updated_at": item["updated_at"],
@@ -125,7 +126,7 @@ class Repository:
                         {"AttributeName": "GSI1PK", "KeyType": "HASH"},
                         {"AttributeName": "GSI1SK", "KeyType": "RANGE"},
                     ],
-                    # `tenants` is left out on purpose: it keeps the index small.
+                    # `tenants` and `regions` are left out on purpose: it keeps the index small.
                     "Projection": {
                         "ProjectionType": "INCLUDE",
                         "NonKeyAttributes": [
@@ -296,10 +297,10 @@ class Repository:
     @_translate_outages
     def update_environment(self, key: str, env: str, expected_version: int,
                            status: str | None, tenants: list[str] | None,
-                           actor: str = "system") -> dict:
-        """Change one state item. None keeps the stored status or tenant list."""
+                           regions: list[str] | None = None, actor: str = "system") -> dict:
+        """Change one state item. None keeps the stored status, tenants or regions."""
         sets = ["#version = #version + :one", "#updated_at = :now", "#updated_by = :actor"]
-        remove = ""
+        removes = []
         names = {"#version": "version", "#updated_at": "updated_at", "#updated_by": "updated_by"}
         values = {":one": 1, ":now": now(), ":actor": actor, ":expected": expected_version}
         if status is not None:
@@ -315,9 +316,19 @@ class Repository:
                 sets.append("#tenants = :tenants")
                 values[":tenants"] = set(tenants)
             else:
-                remove = " REMOVE #tenants"
+                removes.append("#tenants")
+        if regions is not None:
+            names["#regions"] = "regions"
+            if regions:
+                sets.append("#regions = :regions")
+                values[":regions"] = set(regions)
+            else:
+                removes.append("#regions")
+        expression = "SET " + ", ".join(sets)
+        if removes:
+            expression += " REMOVE " + ", ".join(removes)
         return _environment(self._versioned_update(
-            key, f"ENV#{env}", "environment", "SET " + ", ".join(sets) + remove, names, values))
+            key, f"ENV#{env}", "environment", expression, names, values))
 
     def _versioned_update(self, key: str, sk: str, subject: str,
                           expression: str, names: dict, values: dict) -> dict:

@@ -5,6 +5,7 @@ import { canSetState } from '../permissions.js'
 import { useUser } from '../user.js'
 import ConfirmProdChange from './ConfirmProdChange.jsx'
 import ErrorBanner from './ErrorBanner.jsx'
+import RegionEditor from './RegionEditor.jsx'
 import StateBadge from './StateBadge.jsx'
 import TenantEditor, { mergeTenants } from './TenantEditor.jsx'
 
@@ -14,6 +15,7 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
   const [status, setStatus] = useState(initial.status)
   const [tenants, setTenants] = useState(initial.tenants)
   const [tenantText, setTenantText] = useState('') // typed but not added yet
+  const [regions, setRegions] = useState(initial.regions)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
@@ -22,6 +24,8 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
   const draft = mergeTenants(tenants, tenantText)
   const canChange = canSetState(user, env, 'OFF') // OFF is the least restricted state
   const canSave = canSetState(user, env, status)
+  const listsDisabled = busy || status === 'ON' || !canSave
+  const hasTargets = draft.length > 0 || regions.length > 0
 
   function edit(setter) {
     return (value) => {
@@ -37,6 +41,7 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
     setStatus(state.status)
     setTenants(state.tenants)
     setTenantText('')
+    setRegions(state.regions)
   }
 
   async function run(action) {
@@ -55,7 +60,7 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
   function save() {
     setConfirming(false)
     run(async () => {
-      apply(await changeState(flagKey, env, { status, tenants: draft, version: saved.version }))
+      apply(await changeState(flagKey, env, { status, tenants: draft, regions, version: saved.version }))
       setDone(true)
     })
   }
@@ -89,14 +94,15 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
         onChange={edit(setTenants)}
         text={tenantText}
         onTextChange={edit(setTenantText)}
-        disabled={busy || status === 'ON' || !canSave}
+        disabled={listsDisabled}
       />
-      {status === 'ON' && <p className="hint">On for all tenants, so the list is not used.</p>}
-      {status === 'OFF' && draft.length > 0 && (
-        <p className="hint">The list is kept, but only used with “Specific tenants”.</p>
+      <RegionEditor regions={regions} onChange={edit(setRegions)} disabled={listsDisabled} />
+      {status === 'ON' && <p className="hint">On for all tenants and regions, so the lists are not used.</p>}
+      {status === 'OFF' && hasTargets && (
+        <p className="hint">The lists are kept, but only used with “Targeted”.</p>
       )}
-      {status === 'TARGETED' && draft.length === 0 && (
-        <p className="message warning">No tenants listed: the flag will be off for everyone.</p>
+      {status === 'TARGETED' && !hasTargets && (
+        <p className="message warning">No tenants or regions selected: the flag will be off for everyone.</p>
       )}
 
       {canChange && !canSetState(user, env, 'ON') && (
@@ -124,6 +130,7 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
           flagKey={flagKey}
           status={status}
           tenantCount={draft.length}
+          regions={regions}
           onConfirm={save}
           onCancel={() => setConfirming(false)}
         />

@@ -21,8 +21,8 @@ log = logging.getLogger(__name__)
 
 # Shown when an environment item is missing, which should never happen.
 _MISSING_SUMMARY = {"status": "OFF", "tenant_count": 0, "version": 0}
-_MISSING_DETAILS = {"status": "OFF", "tenants": [], "tenant_count": 0, "version": 0, "updated_at": None,
-                    "updated_by": None}
+_MISSING_DETAILS = {"status": "OFF", "tenants": [], "regions": [], "tenant_count": 0, "version": 0,
+                    "updated_at": None, "updated_by": None}
 
 
 def _complete(key: str, environments: dict[str, dict], missing: dict) -> dict[str, dict]:
@@ -85,7 +85,7 @@ class FlagService:
     def change_state(self, user: User, key: str, env: str, body) -> dict:
         _check_path(key, env)
         user.check_can_change(env)
-        version, status, tenants = parse_state_change(body)
+        version, status, tenants, regions = parse_state_change(body)
         resulting_status = status
         if status is None:
             current = self.repository.get_environment(key, env)
@@ -96,7 +96,8 @@ class FlagService:
             # The update below requires the same version, so this status can't change before it.
             resulting_status = current["status"]
         user.check_can_set(env, resulting_status)
-        updated = self.repository.update_environment(key, env, version, status, tenants, user.username)
+        updated = self.repository.update_environment(
+            key, env, version, status, tenants, regions, user.username)
         return {"environment": env, **updated}
 
     def add_tenants(self, user: User, key: str, env: str, body) -> dict:
@@ -128,7 +129,7 @@ class FlagService:
             check_tenant_count(len(after))
             try:
                 updated = self.repository.update_environment(
-                    key, env, current["version"], None, sorted(after), user.username)
+                    key, env, current["version"], None, sorted(after), actor=user.username)
                 return {"environment": env, **updated}
             except VersionConflict:
                 if attempt == ATTEMPTS - 1:

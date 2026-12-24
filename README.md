@@ -1,6 +1,7 @@
 # Feature Flag Service
 
-Turn features on or off per environment (dev, staging, prod), for everyone or only for specific tenants.
+Turn features on or off per environment (dev, staging, prod), for everyone or only for specific tenants and
+regions.
 Developers and product managers use the web UI; applications ask the evaluation API whether a flag is on.
 
 **Stack:** Flask, DynamoDB (DynamoDB Local in Docker), React, Docker Compose. The full design is in [plan.md](plan.md).
@@ -13,7 +14,7 @@ Developers and product managers use the web UI; applications ask the evaluation 
 | Part | Status |
 |---|---|
 | View, search, create, edit and delete flags; change state per environment | Done |
-| Tenant targeting | Done |
+| Tenant and region targeting | Done |
 | Evaluation API, single and bulk, with an in-process cache | Done |
 | Redis cache, in the service and in applications | Planned, see [Caching](#caching) |
 | Sign-in with roles, and API keys for backend services | Done |
@@ -98,10 +99,10 @@ Three sample flags are created on the first start.
 | View flags | Yes | Yes | Yes |
 | Create, edit and delete flags | No | Yes | No |
 | Change dev and staging | No | Yes | No |
-| Turn a flag on in prod, for everyone or for specific tenants | Yes | No | No |
+| Turn a flag on in prod, for everyone or targeted | Yes | No | No |
 | Turn a flag off in prod | Yes | Yes | No |
 
-Changing the tenant list of a flag that is on in prod counts as turning it on. A user with several roles may do what
+Changing the tenants or regions of a flag that is on in prod counts as turning it on. A user with several roles may do what
 any of them allows. The server enforces the rules (`backend/app/permissions.py`); the UI only hides what isn't allowed.
 
 To compare roles side by side, use a private window or a second browser. To change users or roles, open the Keycloak
@@ -113,10 +114,13 @@ change permanent. A role change applies at the next sign-in; sessions last one h
 | State | Enabled for |
 |---|---|
 | `OFF` | Nobody |
-| `ON` | All tenants |
-| `TARGETED` | Only the tenants in the list |
+| `ON` | All tenants in all regions |
+| `TARGETED` | The tenants in `tenants`, and everyone in the regions in `regions` |
 
-The tenant list is kept when the state is `OFF` or `ON`, but only used with `TARGETED`.
+The regions are `eu`, `il` and `us`. Matching either list is enough: a flag targeted at `acme` and `eu` is on for `acme`
+everywhere, and for every tenant in `eu`. If both lists are empty, the flag is off for everyone.
+
+Both lists are kept when the state is `OFF` or `ON`, but only used with `TARGETED`.
 
 ## API
 
@@ -124,14 +128,14 @@ Base path: `/api/v1`
 
 | Method and path | Purpose |
 |---|---|
-| `GET /evaluate?flag_key=&environment=&tenant_id=` | **For applications:** is this flag on for this tenant? |
+| `GET /evaluate?flag_key=&environment=&tenant_id=&region=` | **For applications:** is this flag on for this tenant? `region` is optional. |
 | `POST /evaluate/bulk` | The same for up to 100 flags |
 | `GET /flags?search=&limit=&cursor=` | List and search flags |
 | `POST /flags` | Create a flag |
 | `GET /flags/{key}` | Flag details, with the state in every environment |
 | `PATCH /flags/{key}` | Edit name, description or owner |
 | `DELETE /flags/{key}` | Delete a flag; it must be off in prod |
-| `PATCH /flags/{key}/environments/{env}` | Change the state and/or the tenant list |
+| `PATCH /flags/{key}/environments/{env}` | Change the state, the tenants and/or the regions |
 | `POST /flags/{key}/environments/{env}/tenants` | Add tenants |
 | `DELETE /flags/{key}/environments/{env}/tenants/{tenant_id}` | Remove a tenant |
 
@@ -163,6 +167,17 @@ curl -H 'Authorization: Bearer ffs_...' \
 {"flag_key": "new-checkout", "environment": "staging", "tenant_id": "acme", "enabled": true, "reason": "TENANT_TARGETED"}
 ```
 
+Add `&region=eu` to also match flags targeted by region; the response then includes `region`. Without it, only the
+tenant is checked. An unknown region returns 400. The bulk endpoint accepts an optional `region` too.
+
+| `reason` | `enabled` |
+|---|---|
+| `ON_FOR_EVERYONE` | `true` |
+| `TENANT_TARGETED` (also when the region matches too) | `true` |
+| `REGION_TARGETED` | `true` |
+| `TENANT_NOT_TARGETED`: neither the tenant nor the region matches | `false` |
+| `OFF` | `false` |
+
 Applications should use a short timeout and treat any error as "off".
 
 ### Create a flag and turn it on
@@ -174,8 +189,10 @@ POST /api/v1/flags                                   (developer)
 {"key": "my-feature", "name": "My feature", "description": "What it does", "owner": "web"}
 
 PATCH /api/v1/flags/my-feature/environments/prod     (manager)
-{"status": "TARGETED", "tenants": ["acme", "globex"], "version": 1}
+{"status": "TARGETED", "tenants": ["acme", "globex"], "regions": ["eu"], "version": 1}
 ```
+
+Leaving out `status`, `tenants` or `regions` keeps its stored value.
 
 `version` is the environment's current version. If someone changed it in the meantime, the request fails with 409.
 
@@ -194,7 +211,7 @@ Redis is **not implemented yet**. It will be used in two places:
 1. **In this service.** Flag values will be cached in Redis, shared by all workers and containers, instead of in each
    process. This replaces the in-process cache described in plan.md. A change will update or remove the cached value.
 2. **In applications.** Each application will cache the evaluation results it receives in Redis, keyed by environment,
-   flag and tenant. This avoids a call to this service for every check.
+   flag, tenant and region. The region must be part of the key, because the result can depend on it. This avoids a call to this service for every check.
 
 ```
 Application -> application's Redis cache -> Feature Flag Service -> service's Redis cache -> DynamoDB
