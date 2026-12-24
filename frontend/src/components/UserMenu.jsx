@@ -10,8 +10,9 @@ export default function UserMenu() {
   const [error, setError] = useState(null)
   return (
     <div className="user-menu">
-      <span>
-        {user.name} ({user.roles.map((role) => ROLE_LABELS[role]).join(', ') || 'no role'})
+      <span className="user-name">
+        {user.name}
+        <span className="hint">{user.roles.map((role) => ROLE_LABELS[role]).join(', ') || 'No role'}</span>
       </span>
       <button type="button" onClick={() => signOut().catch(setError)}>
         Sign out

@@ -50,11 +50,32 @@ class EnvironmentNotFound(ApiError):
         super().__init__("This environment does not exist.")
 
 
+class RegionNotFound(ApiError):
+    status, code = 404, "REGION_NOT_FOUND"
+
+    def __init__(self):
+        super().__init__("This region does not exist.")
+
+
 class FlagAlreadyExists(ApiError):
     status, code = 409, "FLAG_ALREADY_EXISTS"
 
     def __init__(self):
         super().__init__("A flag with this key already exists.")
+
+
+class AlreadyExists(ApiError):
+    status, code = 409, "ALREADY_EXISTS"
+
+    def __init__(self, kind: str):
+        super().__init__(f"This {kind} already exists.")
+
+
+class SettingsChanged(ApiError):
+    status, code = 409, "SETTINGS_CHANGED"
+
+    def __init__(self):
+        super().__init__("The environments or regions changed in the meantime. Try again.")
 
 
 class VersionConflict(ApiError):

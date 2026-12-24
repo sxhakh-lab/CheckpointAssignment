@@ -21,15 +21,18 @@ class User:
         if DEVELOPER not in self.roles:
             raise Forbidden("Only a developer can create, edit or delete flags.")
 
-    def check_can_change(self, env: str) -> None:
-        """Change an environment at all. In prod the resulting status matters too."""
-        if DEVELOPER in self.roles or (env == "prod" and MANAGER in self.roles):
-            return
-        raise Forbidden("Only a developer or a manager can change prod." if env == "prod"
-                        else "Only a developer can change this environment.")
+    def check_can_manage_settings(self) -> None:
+        """Add and delete environments and regions."""
+        if MANAGER not in self.roles:
+            raise Forbidden("Only a manager can add or delete environments and regions.")
+
+    def check_can_change(self) -> None:
+        """Change a flag's state in an environment. In prod the resulting status matters too."""
+        if not self.roles.intersection((DEVELOPER, MANAGER)):
+            raise Forbidden("Only a developer or a manager can change flags.")
 
     def check_can_set(self, env: str, resulting_status: str) -> None:
         """Any prod change that leaves the flag on, for all or some tenants, needs a manager."""
-        self.check_can_change(env)
+        self.check_can_change()
         if env == "prod" and resulting_status != "OFF" and MANAGER not in self.roles:
             raise Forbidden("Only a manager can turn a flag on in prod, or change it while it is on.")

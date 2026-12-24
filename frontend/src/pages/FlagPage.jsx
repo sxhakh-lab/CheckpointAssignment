@@ -1,21 +1,30 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { deleteFlag, editFlag, getFlag } from '../api.js'
 import ConfirmDialog from '../components/ConfirmDialog.jsx'
 import EnvironmentCard from '../components/EnvironmentCard.jsx'
 import ErrorBanner from '../components/ErrorBanner.jsx'
 import FlagForm from '../components/FlagForm.jsx'
-import { ENVIRONMENTS } from '../environments.js'
+import FlagHistory from '../components/FlagHistory.jsx'
 import { canEditFlags } from '../permissions.js'
+import { useSettings } from '../settings.js'
 import { useUser } from '../user.js'
 
 export default function FlagPage() {
   const { key } = useParams()
-  return <FlagDetails key={key} flagKey={key} />
+  return (
+    <>
+      <Link className="back" to="/">
+        ← All flags
+      </Link>
+      <FlagDetails key={key} flagKey={key} />
+    </>
+  )
 }
 
 function FlagDetails({ flagKey }) {
   const user = useUser()
+  const { environments } = useSettings()
   const [flag, setFlag] = useState(null)
   const [error, setError] = useState(null)
   const [editing, setEditing] = useState(false)
@@ -32,7 +41,15 @@ function FlagDetails({ flagKey }) {
     }
   }, [flagKey])
 
-  if (error) return <ErrorBanner error={error} />
+  if (error) {
+    return (
+      <>
+        <ErrorBanner error={error} />
+        {/* The history of a deleted flag is kept. */}
+        {error.code === 'FLAG_NOT_FOUND' && <FlagHistory flagKey={flagKey} />}
+      </>
+    )
+  }
   if (!flag) return <p role="status">Loading…</p>
 
   return (
@@ -52,18 +69,19 @@ function FlagDetails({ flagKey }) {
       ) : (
         <header className="flag-header">
           <div>
-            <h2>
-              {flag.name} <code>{flag.key}</code>
-            </h2>
+            <h2>{flag.name}</h2>
+            <div className="flag-meta">
+              <code className="flag-key">{flag.key}</code>
+              {flag.owner && <span>Owner: {flag.owner}</span>}
+            </div>
             {flag.description && <p>{flag.description}</p>}
-            {flag.owner && <p className="hint">Owner: {flag.owner}</p>}
           </div>
           {canEditFlags(user) && (
             <div className="actions">
               <button type="button" onClick={() => setEditing(true)}>
                 Edit
               </button>
-              <button type="button" onClick={() => setDeleting(true)}>
+              <button type="button" className="danger" onClick={() => setDeleting(true)}>
                 Delete
               </button>
             </div>
@@ -71,10 +89,11 @@ function FlagDetails({ flagKey }) {
         </header>
       )}
       <div className="cards">
-        {ENVIRONMENTS.map((env) => (
+        {environments.filter((env) => flag.environments[env]).map((env) => (
           <EnvironmentCard key={env} flagKey={flagKey} env={env} initial={flag.environments[env]} />
         ))}
       </div>
+      <FlagHistory flagKey={flagKey} />
       {deleting && <DeleteDialog flagKey={flagKey} onCancel={() => setDeleting(false)} />}
     </>
   )
@@ -101,6 +120,7 @@ function DeleteDialog({ flagKey, onCancel }) {
     <ConfirmDialog
       title="Delete this flag?"
       confirmLabel="Delete"
+      danger
       confirmDisabled={busy || typed !== flagKey}
       onConfirm={remove}
       onCancel={onCancel}

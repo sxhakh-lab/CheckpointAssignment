@@ -4,12 +4,13 @@ from flask import Flask, abort, request, send_from_directory
 from werkzeug.utils import safe_join
 
 from .auth import register_auth
+from .catalog import Catalog
 from .config import Config
 from .errors import register_error_handlers
 from .evaluation_cache import EvaluationCache
 from .logs import configure_logging, register_request_logging
 from .repository import Repository
-from .routes import evaluate, flags
+from .routes import evaluate, flags, settings
 from .services.api_keys import ApiKeyService
 from .services.evaluation import EvaluationService
 from .services.flags import FlagService
@@ -27,7 +28,9 @@ def create_app(config: Config | None = None, static_dir: Path = STATIC_DIR) -> F
     app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
 
     repository = Repository(config)
-    app.extensions["flags"] = FlagService(repository)
+    catalog = Catalog(repository, config.eval_cache_ttl_seconds)
+    app.extensions["catalog"] = catalog
+    app.extensions["flags"] = FlagService(repository, catalog)
     app.extensions["evaluation"] = EvaluationService(
         EvaluationCache(repository, config.eval_cache_ttl_seconds))
 
@@ -36,6 +39,7 @@ def create_app(config: Config | None = None, static_dir: Path = STATIC_DIR) -> F
     register_auth(app, config, ApiKeyService(repository))
     app.register_blueprint(flags.bp)
     app.register_blueprint(evaluate.bp)
+    app.register_blueprint(settings.bp)
 
     @app.after_request
     def disable_caching(response):

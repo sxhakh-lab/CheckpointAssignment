@@ -36,10 +36,10 @@ RULES = [
     ("PATCH", CHECKOUT, {"name": "x", "version": 1}, {D}),
     ("DELETE", CHECKOUT, None, {D}),
     # dev and staging
-    ("PATCH", env(CHECKOUT, "dev"), {"status": "OFF", "version": 1}, {D}),
-    ("PATCH", env(CHECKOUT, "staging"), {"status": "ON", "version": 1}, {D}),
-    ("POST", env(CHECKOUT, "staging") + "/tenants", {"tenant_ids": ["x"]}, {D}),
-    ("DELETE", env(CHECKOUT, "staging") + "/tenants/acme", None, {D}),
+    ("PATCH", env(CHECKOUT, "dev"), {"status": "OFF", "version": 1}, {M, D}),
+    ("PATCH", env(CHECKOUT, "staging"), {"status": "ON", "version": 1}, {M, D}),
+    ("POST", env(CHECKOUT, "staging") + "/tenants", {"tenant_ids": ["x"]}, {M, D}),
+    ("DELETE", env(CHECKOUT, "staging") + "/tenants/acme", None, {M, D}),
     # turning prod on
     ("PATCH", env(CHECKOUT, "prod"), {"status": "ON", "version": 1}, {M}),
     ("PATCH", env(CHECKOUT, "prod"), {"status": "TARGETED", "tenants": ["acme"], "version": 1}, {M}),

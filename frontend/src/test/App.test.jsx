@@ -8,6 +8,9 @@ import App from '../App.jsx'
 vi.mock('../api.js', async (original) => ({
   ...(await original()),
   getMe: vi.fn(),
+  getSettings: vi.fn(),
+  addSetting: vi.fn(),
+  deleteSetting: vi.fn(),
   goToSignIn: vi.fn(),
   signOut: vi.fn(),
   listFlags: vi.fn(),
@@ -16,6 +19,7 @@ vi.mock('../api.js', async (original) => ({
   editFlag: vi.fn(),
   deleteFlag: vi.fn(),
   changeState: vi.fn(),
+  getHistory: vi.fn(),
 }))
 
 const state = (status, tenants = [], version = 1, regions = []) => ({
@@ -35,6 +39,11 @@ const makeFlag = (key = 'checkout') => ({
   environments: { dev: state('OFF'), staging: state('TARGETED', ['acme', 'globex']), prod: state('OFF', ['acme']) },
 })
 
+const settings = (environments = [], regions = []) => ({
+  environments: ['dev', 'staging', 'prod', ...environments],
+  regions: ['eu', 'il', 'us', ...regions],
+})
+
 const conflict = () =>
   new api.ApiError(409, 'VERSION_CONFLICT', 'This environment was changed by someone else.', {
     current_version: 5,
@@ -46,6 +55,7 @@ const signedInAs = (...roles) =>
 beforeEach(() => {
   vi.resetAllMocks()
   signedInAs('manager', 'developer')
+  api.getSettings.mockResolvedValue(settings())
   api.listFlags.mockResolvedValue({ items: [makeFlag()], next_cursor: null })
   api.getFlag.mockResolvedValue(makeFlag())
   api.changeState.mockImplementation(async (_key, _env, change) =>
@@ -374,7 +384,7 @@ test('a product user can only look', async () => {
   signedInAs('product_user')
   open()
   await screen.findByText('Name of checkout')
-  expect(screen.queryByRole('link', { name: 'New flag' })).toBeNull()
+  expect(screen.queryByRole('link', { name: '+ Create flag' })).toBeNull()
   expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Sign out'])
 })
 
@@ -415,11 +425,12 @@ test('a developer can turn prod off from the list', async () => {
   expect(api.changeState).toHaveBeenCalledWith('checkout', 'prod', { status: 'OFF', version: 1 })
 })
 
-test('a manager can change prod only', async () => {
+test('a manager can change every environment, but not the flag itself', async () => {
   signedInAs('manager')
   open('/flags/checkout')
   const dev = await card('dev')
-  expect(dev.queryByRole('button', { name: 'Save' })).toBeNull()
+  dev.getByRole('button', { name: 'Save' })
+  expect(optionStates(dev.getByLabelText(/^State/))).toEqual({ OFF: true, ON: true, TARGETED: true })
   const prod = await card('prod')
   expect(optionStates(prod.getByLabelText(/^State/))).toEqual({ OFF: true, ON: true, TARGETED: true })
   expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
@@ -447,4 +458,134 @@ test('an expired session offers to sign in again and keeps the input', async () 
   await dev.findByText('Your session has expired.')
   dev.getByText('mine')
   dev.getByRole('button', { name: 'Sign in again' })
+})
+
+// --- history ---
+
+const entry = (id, change) => ({
+  id,
+  timestamp: '2026-12-24T10:00:00.000000Z',
+  actor: 'dana',
+  action: 'STATE_CHANGED',
+  env: 'staging',
+  before: { status: 'TARGETED', regions: [] },
+  after: { status: 'ON', regions: ['eu'] },
+  tenants_added: [],
+  tenants_removed: [],
+  ...change,
+})
+
+test('history is loaded on demand and older entries can be added', async () => {
+  api.getHistory
+    .mockResolvedValueOnce({ items: [entry('2', { tenants_removed: ['acme'] })], next_cursor: 'c1' })
+    .mockResolvedValueOnce({
+      items: [entry('1', { action: 'FLAG_UPDATED', env: null, before: { name: 'Old' }, after: { name: 'New' } })],
+      next_cursor: null,
+    })
+  const user = open('/flags/checkout')
+  await user.click(await screen.findByRole('button', { name: 'Show history' }))
+  await screen.findByText('State: Targeted → On for everyone')
+  screen.getByText('Regions: none → eu')
+  screen.getByText('Tenants removed: acme')
+  await user.click(button('Load older'))
+  await screen.findByText('name: “Old” → “New”')
+  screen.getByText('Regions: none → eu')
+  expect(api.getHistory).toHaveBeenLastCalledWith('checkout', 'c1')
+})
+
+test('a deleted flag still shows its history', async () => {
+  api.getFlag.mockRejectedValue(new api.ApiError(404, 'FLAG_NOT_FOUND', 'This flag does not exist.'))
+  const state = { status: 'OFF', regions: [] }
+  api.getHistory.mockResolvedValue({
+    items: [
+      entry('1', { action: 'FLAG_DELETED', env: null, after: null, before: { name: 'Gone', environments: { dev: state } } }),
+    ],
+    next_cursor: null,
+  })
+  const user = open('/flags/checkout')
+  await user.click(await screen.findByRole('button', { name: 'Show history' }))
+  await screen.findByText('Name: Gone')
+  screen.getByText('dev: Off')
+})
+
+// --- environments and regions ---
+
+test('a manager adds an environment and a region, and they are used at once', async () => {
+  api.addSetting
+    .mockResolvedValueOnce(settings(['qa']))
+    .mockResolvedValueOnce(settings(['qa'], ['ap']))
+  const flag = makeFlag()
+  flag.environments.qa = state('OFF')
+  api.getFlag.mockResolvedValue(flag)
+  api.listFlags.mockResolvedValue({ items: [flag], next_cursor: null })
+  const user = open('/settings')
+  await user.type(await screen.findByLabelText('New environment'), 'qa')
+  await user.click(within(screen.getByRole('form', { name: 'Environments' })).getByRole('button', { name: 'Add' }))
+  await user.type(screen.getByLabelText('New region'), 'ap')
+  await user.click(within(screen.getByRole('form', { name: 'Regions' })).getByRole('button', { name: 'Add' }))
+  expect(api.addSetting.mock.calls).toEqual([
+    ['environments', 'qa'],
+    ['regions', 'ap'],
+  ])
+
+  await user.click(screen.getByRole('link', { name: 'Feature flags' }))
+  await user.click(await screen.findByRole('link', { name: 'Name of checkout' }))
+  region(await card('qa'), 'ap')
+})
+
+test('a refused name is explained and kept', async () => {
+  api.addSetting.mockRejectedValue(new api.ApiError(409, 'ALREADY_EXISTS', 'This region already exists.'))
+  const user = open('/settings')
+  const input = await screen.findByLabelText('New region')
+  await user.type(input, 'eu')
+  await user.click(within(screen.getByRole('form', { name: 'Regions' })).getByRole('button', { name: 'Add' }))
+  await screen.findByText('This region already exists.')
+  expect(input.value).toBe('eu')
+})
+
+test('only a manager is offered the settings', async () => {
+  signedInAs('developer')
+  open('/settings')
+  await screen.findByText('Only a manager can manage environments and regions.')
+  expect(screen.queryByRole('link', { name: 'Environments and regions' })).toBeNull()
+})
+
+test('a selected region that is not in the loaded list is not dropped', async () => {
+  const user = openWith('dev', state('TARGETED', [], 1, ['ap']))
+  const dev = await card('dev')
+  await user.click(region(dev, 'eu'))
+  await user.click(dev.getByRole('button', { name: 'Save' }))
+  expect(api.changeState.mock.lastCall[2].regions).toEqual(['ap', 'eu'])
+})
+
+test('deleting an environment needs its name typed', async () => {
+  api.getSettings.mockResolvedValue(settings(['qa']))
+  api.deleteSetting.mockResolvedValue(settings())
+  const user = open('/settings')
+  await user.click(await screen.findByRole('button', { name: 'Delete qa' }))
+  const dialog = within(screen.getByRole('dialog'))
+  const confirm = dialog.getByRole('button', { name: 'Delete' })
+  expect(confirm.disabled).toBe(true)
+  await user.type(dialog.getByRole('textbox'), 'qa')
+  await user.click(confirm)
+  expect(api.deleteSetting).toHaveBeenCalledWith('environments', 'qa')
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete qa' })).toBeNull())
+})
+
+test('deleting prod warns that nothing else is protected', async () => {
+  const user = open('/settings')
+  await user.click(await screen.findByRole('button', { name: 'Delete prod' }))
+  within(screen.getByRole('dialog')).getByText(/only protected environment/)
+})
+
+test('a manager can delete a built-in region', async () => {
+  api.deleteSetting.mockResolvedValue({ ...settings(), regions: ['il', 'us'] })
+  const user = open('/settings')
+  await user.click(await screen.findByRole('button', { name: 'Delete eu' }))
+  const dialog = within(screen.getByRole('dialog'))
+  dialog.getByText(/removed from every flag/)
+  await user.type(dialog.getByRole('textbox'), 'eu')
+  await user.click(dialog.getByRole('button', { name: 'Delete' }))
+  expect(api.deleteSetting).toHaveBeenCalledWith('regions', 'eu')
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete eu' })).toBeNull())
 })

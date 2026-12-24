@@ -4,6 +4,7 @@ import { STATUS_LABELS } from '../environments.js'
 import { canSetState } from '../permissions.js'
 import { useUser } from '../user.js'
 import ConfirmProdChange from './ConfirmProdChange.jsx'
+import EnvironmentName from './EnvironmentName.jsx'
 import ErrorBanner from './ErrorBanner.jsx'
 import RegionEditor from './RegionEditor.jsx'
 import StateBadge from './StateBadge.jsx'
@@ -73,10 +74,15 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
 
   return (
     <form className="card" aria-label={env} onSubmit={submit}>
-      <h3>{env}</h3>
-      <p>
-        Now: <StateBadge state={saved} />
-      </p>
+      <div className="card-header">
+        <h3>
+          <EnvironmentName env={env} />
+        </h3>
+        <span>
+          <span className="visually-hidden">Now: </span>
+          <StateBadge state={saved} />
+        </span>
+      </div>
 
       <label>
         State
@@ -108,13 +114,6 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
       {canChange && !canSetState(user, env, 'ON') && (
         <p className="hint">Only a manager can turn this on in {env}, or change it while it is on.</p>
       )}
-      {canChange && (
-        <button type="submit" className="primary" disabled={busy || !canSave}>
-          {busy ? 'Working…' : 'Save'}
-        </button>
-      )}
-      {saved.updated_by && <p className="hint">Last changed by {saved.updated_by}</p>}
-
       {done && (
         <p className="message success" role="status">
           Saved
@@ -125,6 +124,16 @@ export default function EnvironmentCard({ flagKey, env, initial }) {
         busy={busy}
         onReload={() => run(async () => apply((await getFlag(flagKey)).environments[env]))}
       />
+      {(canChange || saved.updated_by) && (
+        <div className="card-footer">
+          {saved.updated_by && <p className="hint">Last changed by {saved.updated_by}</p>}
+          {canChange && (
+            <button type="submit" className="primary" disabled={busy || !canSave}>
+              {busy ? 'Working…' : 'Save'}
+            </button>
+          )}
+        </div>
+      )}
       {confirming && (
         <ConfirmProdChange
           flagKey={flagKey}
